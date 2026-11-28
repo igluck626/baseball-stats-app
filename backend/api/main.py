@@ -46,6 +46,7 @@ import team_contact
 import team_crosswalk
 import team_page
 import team_season_stats
+import nel_visibility
 from cache import cache as _cache
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -55,6 +56,10 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 # database imports work after data_service is imported (it adds backend/ to sys.path)
 from database import connection, crud                       # noqa: E402
+# Negro Leagues hidden from user requests when HIDE_NEGRO_LEAGUES is on: the views are checked after every init_db()
+# (startup, /admin/migrate, ingests) and user requests read them (see api/nel_visibility.py).
+nel_visibility.install(connection._engine)
+connection.AFTER_INIT.append(lambda: nel_visibility.ensure_views(connection._engine))
 from database.models import (                                # noqa: E402
     AskLog, BattingGameLog, Pitcher, PitcherSeason, PitcherSeasonStint,
     PitchingGameLog, Player, PlayerAllstar, PlayerAward, PlayerFielding,
@@ -1234,6 +1239,17 @@ def _dedupe_gamelogs_with_evidence() -> dict:
     return out
 
 @app.middleware("http")
+async def _negro_leagues_filter(request: Request, call_next):
+    # Marks a user request (GET/HEAD, POST /ask; never /admin) so its database transactions read the filtered views
+    # when HIDE_NEGRO_LEAGUES is on (api/nel_visibility.py). The route runs in a task that copies this context.
+    token = nel_visibility.enter(request.method, request.url.path)
+    try:
+        return await call_next(request)
+    finally:
+        nel_visibility.leave(token)
+
+
+@app.middleware("http")
 async def _require_admin_token(request: Request, call_next):
     path = request.url.path
     # `== "/admin"` as well as the prefix, so a bare /admin cannot slip past;
@@ -1263,7 +1279,8 @@ log.info("BUILD_MARKER=%s", _BUILD_MARKER)
 
 @app.get("/")
 def root():
-    return {"status": "ok", "version": "0.1.0", "build": _BUILD_MARKER}
+    return {"status": "ok", "version": "0.1.0", "build": _BUILD_MARKER,
+            "negro_leagues_hidden": nel_visibility.status()}
 
 
 @app.get("/players/search")

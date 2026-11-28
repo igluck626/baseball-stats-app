@@ -18,6 +18,10 @@ if _DATABASE_URL:
     _SessionFactory = sessionmaker(bind=_engine)
 
 
+# Called at the end of every init_db() in this process, each returning a short report (api/nel_visibility.py).
+AFTER_INIT: list = []
+
+
 def db_available() -> bool:
     return _engine is not None
 
@@ -503,6 +507,10 @@ def init_db() -> dict:
         added_pk = _ensure_gamelog_primary_key(tbl_name)
         if added_pk:
             summary.setdefault("pks_added", []).append(tbl_name)
+
+    # After any column change: e.g. the Negro Leagues views (api/nel_visibility.py) remake themselves to match.
+    for hook in AFTER_INIT:
+        summary.setdefault("after_init", []).append(hook())
 
     return summary
 
