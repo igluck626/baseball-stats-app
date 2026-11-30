@@ -557,6 +557,84 @@ def _run_war_nightly(reason: str, mode: str | None = None, extra: list[str] | No
     return rep
 
 
+# Nightly OPS+/ERA+ (backend/plus/nightly.py): the current season's and last season's OPS_plus / ERA_plus, recomputed
+# after the nightly and after each catch-up, in a separate process like the WAR step. PLUS_NIGHTLY: off (default) |
+# dry_run | write. Its report is saved under PLUS_STORE/reports (the /data volume) for GET /plus/nightly-status.
+_PLUS_STORE = os.environ.get("PLUS_STORE", "/data/plus")
+_PLUS_NIGHTLY_TIMEOUT_S = 10 * 60
+_plus_nightly_lock = threading.Lock()
+_plus_nightly_state: dict = {"running": False, "reason": None, "last_status": None, "last_finished": None}
+
+
+def _plus_nightly_mode() -> str:
+    m = (os.environ.get("PLUS_NIGHTLY") or "off").strip().lower()
+    return m if m in ("off", "dry_run", "write") else "off"
+
+
+def _run_plus_nightly(reason: str, mode: str | None = None, extra: list[str] | None = None) -> dict:
+    """Run plus.nightly once in a subprocess and return its report. Never raises."""
+    mode = mode or _plus_nightly_mode()
+    if mode == "off":
+        return {"status": "off"}
+    with _plus_nightly_lock:
+        if _plus_nightly_state["running"]:
+            log.info(f"[plus-nightly] {reason}: already running ({_plus_nightly_state['reason']})")
+            return {"status": "already_running"}
+        _plus_nightly_state.update(running=True, reason=reason)
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cmd = [sys.executable, "-m", "plus.nightly", "--mode", mode, "--root", _PLUS_STORE, "--war-store", _WAR_STORE] + (extra or [])
+    t0 = time.time()
+    try:
+        proc = subprocess.run(cmd, cwd=backend_dir, capture_output=True, text=True, timeout=_PLUS_NIGHTLY_TIMEOUT_S)
+        last = (proc.stdout.strip().splitlines() or [""])[-1]
+        try:
+            rep = json.loads(last)
+        except ValueError:
+            rep = {"status": "error", "error": f"no report (exit {proc.returncode}): {proc.stderr[-1500:]}"}
+    except subprocess.TimeoutExpired:
+        rep = {"status": "error", "error": f"timed out after {_PLUS_NIGHTLY_TIMEOUT_S}s"}
+    except Exception as exc:  # noqa: BLE001
+        rep = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        with _plus_nightly_lock:
+            _plus_nightly_state["running"] = False
+    status = rep.get("status")
+    if status == "error" and "finished" not in rep:
+        # died without saving its report: save this one, so the status page doesn't show the previous night's result
+        try:
+            d = os.path.join(_PLUS_STORE, "reports")
+            os.makedirs(d, exist_ok=True)
+            tmp = os.path.join(d, ".latest.json.tmp")
+            with open(tmp, "w") as fh:
+                json.dump(dict(rep, reason=reason, mode=mode, finished=datetime.datetime.utcnow().isoformat() + "Z"), fh)
+            os.replace(tmp, os.path.join(d, "latest.json"))
+        except OSError as exc:
+            log.error(f"[plus-nightly] could not save the error report: {exc}")
+    with _plus_nightly_lock:
+        _plus_nightly_state.update(last_status=status, last_finished=datetime.datetime.utcnow().isoformat() + "Z")
+    msg = (f"[plus-nightly] {reason}: {status} mode={mode} season={rep.get('season')} changes={rep.get('changes')} "
+           f"warnings={len(rep.get('warnings') or [])} {time.time() - t0:.0f}s")
+    if status in ("refused", "error"):
+        log.error(msg + f" refusals={rep.get('refusals')} error={rep.get('error')}")
+    else:
+        log.info(msg)
+    for w in rep.get("warnings") or []:
+        log.warning(f"[plus-nightly] {w}")
+    if status == "written":
+        _cache.clear()                     # cached payloads may carry the old OPS+ / ERA+
+    return rep
+
+
+def _start_plus_nightly(reason: str, upstream_error: str | None = None) -> None:
+    if _plus_nightly_mode() == "off":
+        return
+    if upstream_error:
+        # the nightly/catch-up itself failed: its season rows may be half-updated, so don't recompute from them tonight
+        log.error(f"[plus-nightly] {reason}: skipped, the {reason} failed: {str(upstream_error)[:200]}")
+        return
+    threading.Thread(target=_run_plus_nightly, args=(reason,), name=f"plus-nightly-{reason}", daemon=True).start()
+
+
 def _start_war_nightly(reason: str, upstream_error: str | None = None) -> None:
     if _war_nightly_mode() == "off":
         return
@@ -1046,6 +1124,7 @@ def _run_nightly_update() -> None:
         log.info(f"[nightly] thread exit pid={pid} tid={tid} state={_nightly_state}")
         # Provisional WAR for the current season, now that the season rows and game logs are settled.
         _start_war_nightly("nightly", _nightly_state.get("error"))
+        _start_plus_nightly("nightly", _nightly_state.get("error"))
 
 
 def _run_catchup_update() -> None:
@@ -1081,6 +1160,7 @@ def _run_catchup_update() -> None:
         log.info(f"[catchup] thread exit pid={pid} tid={tid} state={_catchup_state}")
         # And again after each catch-up, so late West Coast games count the same day.
         _start_war_nightly("catchup", _catchup_state.get("error"))
+        _start_plus_nightly("catchup", _catchup_state.get("error"))
 
 
 # ---------------------------------------------------------------------------
@@ -20888,6 +20968,62 @@ def start_war_nightly(payload: dict = Body(default={})):
         if _war_nightly_state["running"]:
             return {"status": "already_running", "reason": _war_nightly_state["reason"]}
     threading.Thread(target=_run_war_nightly, args=("admin", mode, extra), name="war-nightly-admin", daemon=True).start()
+    return {"status": "started", "mode": mode, "args": extra}
+
+
+@app.get("/plus/nightly-status")
+def plus_nightly_status():
+    """The last nightly OPS+/ERA+ run (plus/nightly.py), from its saved report: for monitoring."""
+    try:
+        with open(os.path.join(_PLUS_STORE, "reports", "latest.json")) as f:
+            rep = json.load(f)
+    except (OSError, ValueError):
+        rep = None
+    m = (rep or {}).get("measures") or {}
+    with _plus_nightly_lock:
+        live = dict(_plus_nightly_state)
+    return {
+        "mode": _plus_nightly_mode(),
+        "running": live["running"],
+        "last": None if rep is None else {
+            "status": rep.get("status"), "seasons": rep.get("seasons"), "finished": rep.get("finished"),
+            "code": rep.get("code"), "changes": rep.get("changes"), "changes_by_season": rep.get("changes_by_season"),
+            "uncomputed": [m.get("ops_uncomputed"), m.get("era_uncomputed")], "league": m.get("league"),
+            "refusals": rep.get("refusals"), "warnings": len(rep.get("warnings") or []),
+            # the error's kind only: a database error's text can carry the host and user name
+            "error": (str(rep["error"]).split(":")[0][:80] if rep.get("error") else None),
+        },
+        "server_last": {"status": live["last_status"], "finished": live["last_finished"], "reason": live["reason"]},
+    }
+
+
+@app.post("/admin/plus-nightly")
+def start_plus_nightly(payload: dict = Body(default={})):
+    """Run the OPS+/ERA+ step now, in the background (GET /plus/nightly-status for the result).
+    Body (all optional): {"mode": "write"} writes, only when PLUS_NIGHTLY is 'write' and for the current season;
+    anything else is a dry run. {"season": 2026} for a dry run of another season; after checking a big night-to-night
+    change of last season is a genuine correction: {"mode": "write", "accept_change": true}."""
+    write = payload.get("mode") == "write" and _plus_nightly_mode() == "write"
+    mode = "write" if write else "dry_run"
+    extra: list[str] = []
+    season = payload.get("season")
+    if season is not None:
+        try:
+            season = int(season)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="season must be a year")
+        if not 1899 <= season <= 2100:
+            raise HTTPException(status_code=400, detail="season must be a year")
+        from zoneinfo import ZoneInfo
+        if write and season != datetime.datetime.now(ZoneInfo("America/New_York")).year:   # the step's own season rule
+            raise HTTPException(status_code=400, detail="a write is only for the current season")
+        extra += ["--season", str(season)]
+    if write and payload.get("accept_change"):
+        extra.append("--accept-change")
+    with _plus_nightly_lock:
+        if _plus_nightly_state["running"]:
+            return {"status": "already_running", "reason": _plus_nightly_state["reason"]}
+    threading.Thread(target=_run_plus_nightly, args=("admin", mode, extra), name="plus-nightly-admin", daemon=True).start()
     return {"status": "started", "mode": mode, "args": extra}
 
 
