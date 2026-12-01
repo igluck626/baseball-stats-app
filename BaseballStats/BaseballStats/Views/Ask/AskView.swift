@@ -16,6 +16,15 @@
 import SwiftUI
 
 struct AskView: View {
+    /// The one-line notice under the examples, ending in a tappable "Privacy Policy".
+    static var aiNotice: AttributedString {
+        var text = AttributedString("Questions go to our server and to Anthropic's AI to work out the answer, so please leave out personal information. ")
+        var link = AttributedString("Privacy Policy")
+        link.link = APIClient.baseURL.appendingPathComponent("privacy")
+        text.append(link)
+        return text
+    }
+
     @Environment(\.dismiss) private var dismiss
     /// The window's Ask state (see `AskSceneState`): the conversation and the
     /// draft outlive this screen, so dismissing and reopening keeps them.
@@ -261,6 +270,12 @@ struct AskView: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .padding(.top, 4)
+                // Questions go to an outside AI (Apple's guideline 5.1.2(i) asks apps to say so);
+                // the policy says what is kept, and for how long.
+                Text(Self.aiNotice)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .tint(.secondary)
             }
             .padding(.horizontal)
             .padding(.bottom, 12)

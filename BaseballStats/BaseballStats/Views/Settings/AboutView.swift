@@ -16,9 +16,9 @@
 import SwiftUI
 
 struct AboutView: View {
-    // NOTE: this is a personal address used as a placeholder. Swap it for a
-    // dedicated feedback/support address before App Store release.
-    // The "Send Feedback" row builds its mailto: link from this constant.
+    // The feedback and support address (Isaac's choice, 2026-12-01, for now; the
+    // privacy policy and support pages on our server name the same one — change
+    // all three together). The "Send Feedback" row builds its mailto: from it.
     private let feedbackEmail = "igluck626@gmail.com"
 
     @Environment(\.openURL) private var openURL
@@ -104,6 +104,17 @@ struct AboutView: View {
                 }
             } header: {
                 Text("Data Sources")
+            }
+
+            // Apple requires the privacy policy to be reachable inside the app; both
+            // pages live on our server (backend/static/).
+            Section {
+                Link("Privacy Policy", destination: APIClient.baseURL.appendingPathComponent("privacy"))
+                Link("Support", destination: APIClient.baseURL.appendingPathComponent("support"))
+            } header: {
+                Text("Privacy & Support")
+            } footer: {
+                Text("WhosOnFirst is an independent app and is not affiliated with or endorsed by Major League Baseball or any team.")
             }
 
             Section {
