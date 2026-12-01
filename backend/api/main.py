@@ -47,6 +47,7 @@ import team_crosswalk
 import team_page
 import team_season_stats
 import nel_visibility
+import bdl_proxy
 from cache import cache as _cache
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -3529,6 +3530,22 @@ def season_phase_span(season: int = Query(..., description="Season year, e.g. 20
     if body is None:
         raise HTTPException(status_code=503, detail="season phase not derived yet")
     return body
+
+
+@app.get("/bdl/mlb/v1/{endpoint}")
+def bdl_passthrough(endpoint: str, request: Request):
+    """The app's balldontlie reads (games, stats, plays, plate appearances, lineups, standings,
+    season lines), forwarded with OUR key so the app carries none (api/bdl_proxy.py). The query
+    string goes through exactly as sent; answers are shared for a few seconds; each caller gets
+    bdl_proxy.RATE_LIMIT requests a minute."""
+    from fastapi.responses import Response
+    fwd = request.headers.get("x-forwarded-for", "")
+    caller = fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+    if not bdl_proxy.allowed(caller):
+        return Response(content=b'{"detail":"Too many requests"}', status_code=429,
+                        media_type="application/json", headers={"Retry-After": "2"})
+    status, body = bdl_proxy.fetch(endpoint, request.url.query)
+    return Response(content=body, status_code=status, media_type="application/json")
 
 
 @app.get("/season/current")
