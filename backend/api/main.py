@@ -2166,7 +2166,7 @@ def team_roster(bdl_id: int):
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
     abbreviation = next(((r.get("team") or {}).get("abbreviation") for r in active), None)
     team = team_page.retro_code(abbreviation) if abbreviation else None
-    year = data_service._current_year()
+    year = data_service.display_season()
     # Our id for every balldontlie player on the page — the same lookup the
     # app made one request at a time — a few at once.
     bdl_ids = sorted({p["id"] for p in active} | {(r.get("player") or {}).get("id") for r in injuries} - {None})
@@ -3529,6 +3529,15 @@ def season_phase_span(season: int = Query(..., description="Season year, e.g. 20
     if body is None:
         raise HTTPException(status_code=503, detail="season phase not derived yet")
     return body
+
+
+@app.get("/season/current")
+def season_current():
+    """The season the app calls "this season" (data_service.display_season): the latest
+    year with games played — the season just finished from the World Series until the new
+    season's first games, never the calendar year. The app reads it once per launch, so
+    Jan 1 doesn't turn every active player "retired" or open Leaders on an empty year."""
+    return {"season": data_service.display_season()}
 
 
 @app.get("/season/countdown")
@@ -8013,7 +8022,6 @@ def _postseason_has_stats(season: int) -> bool:
     _POSTSEASON_STATS_CACHE[season] = (n > 0, now)
     return n > 0
 
-_CURRENT_SEASON_CACHE = {"year": None, "at": 0.0}
 
 
 def _current_season() -> int:
@@ -8024,20 +8032,10 @@ def _current_season() -> int:
     year (date says 2026 in a January with zero 2026 games). Cached ~1h (the nightly's
     _cache.clear doesn't touch this dict, so a short TTL keeps it fresh across a rollover
     without a per-request MAX). Falls back to the calendar year only if the DB is down."""
-    now = time.time()
-    if _CURRENT_SEASON_CACHE["year"] is not None and now - _CURRENT_SEASON_CACHE["at"] < 3600:
-        return _CURRENT_SEASON_CACHE["year"]
-    val = datetime.date.today().year
-    if connection.db_available():
-        try:
-            with connection.get_session() as db:
-                y = db.execute(_sa_text("SELECT max(year) FROM player_seasons")).scalar()
-            if y:
-                val = int(y)
-        except Exception:  # noqa: BLE001 - never let the probe break translation
-            pass
-    _CURRENT_SEASON_CACHE.update(year=val, at=now)
-    return val
+    # max(year) alone broke on Jan 1: the roster sync creates the new season's placeholder
+    # rows (no games) that day. data_service.display_season() asks for the latest year with
+    # games PLAYED — one rule for /ask and every current-season screen.
+    return data_service.display_season()
 
 
 # FUTURE / PROJECTION guard. A season AFTER the current one hasn't been played, so it
@@ -8123,7 +8121,7 @@ def _stints_currency_note(role, season, season_start, season_end):
     # materialises the current year: mx == current -> upper <= mx -> no note.
     upper = season if season is not None else season_end
     if upper is None:
-        upper = data_service._current_year()
+        upper = data_service.display_season()
     if int(upper) <= mx:
         return None
     return f"Complete through the {mx} season."
@@ -13326,7 +13324,7 @@ def _run_season_leaderboard(event=None, role="bat", season=None, season_start=No
         # player, so name who is left out; if nobody's is known (2026 WP, which
         # balldontlie never ships), decline. Past-season NULLs mean "not
         # recorded" and are not flagged.
-        cy = data_service._current_year()
+        cy = data_service.display_season()
         reaches_cy = (season is not None and int(season) >= cy) or (
             season is None and (season_end is None or int(season_end) >= cy))
         if gt != "P" and reaches_cy:

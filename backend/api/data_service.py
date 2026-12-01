@@ -340,7 +340,38 @@ def _cached(
 # ---------------------------------------------------------------------------
 
 def _current_year() -> int:
+    """The CALENDAR year. For the nightly and admin jobs only — they must start
+    writing the new season on Jan 1. Anything a user sees asks `display_season()`."""
     return datetime.date.today().year
+
+
+_DISPLAY_SEASON = {"year": None, "at": 0.0}
+_DISPLAY_SEASON_TTL_S = 600
+
+
+def display_season() -> int:
+    """The season users see as "this season": the latest year in which games were
+    PLAYED (a season row with G > 0). In December that is the season just finished,
+    and it stays so through Jan 1 until the new season's first games are written —
+    the calendar year would make every player "retired" and every current-season
+    screen empty for three months, and max(year) alone would too, because the
+    roster sync creates the new season's placeholder rows (no games) on Jan 1.
+    Cached 10 minutes; falls back to the calendar year if the database can't say."""
+    now = time.time()
+    if _DISPLAY_SEASON["year"] is not None and now - _DISPLAY_SEASON["at"] < _DISPLAY_SEASON_TTL_S:
+        return _DISPLAY_SEASON["year"]
+    year = None
+    if connection.db_available():
+        try:
+            with connection.get_session() as db:
+                year = db.execute(_sa_text(
+                    'SELECT greatest((SELECT max(year) FROM player_seasons WHERE "G" > 0), '
+                    '(SELECT max(year) FROM pitcher_seasons WHERE "G" > 0))')).scalar()
+        except Exception:  # noqa: BLE001 — never let the probe break a request
+            year = None
+    year = int(year) if year else _current_year()
+    _DISPLAY_SEASON.update(year=year, at=now)
+    return year
 
 
 def _ip_to_decimal(ip) -> float:
@@ -800,7 +831,7 @@ def get_current_stats(player_id: int) -> Optional[dict]:
     if not connection.db_available():
         return None
 
-    year = _current_year()
+    year = display_season()
     with connection.get_session() as db:
         season_rows = [r for r in crud.get_player_seasons(db, player_id) if r.year == year]
         if not season_rows:
@@ -1223,7 +1254,7 @@ def _batting_career_totals(seasons: list[dict]) -> dict:
     # A CURRENT-season HBP or SF left NULL by the activity rule is unknown, so
     # career OBP (and OPS) is too — never computed from a short denominator.
     # Past-season NULLs are "not recorded" and keep reading as 0.
-    cy = _current_year()
+    cy = display_season()
     unknown_obp = any((s.get("year") or 0) >= cy and (s.get("HBP") is None or s.get("SF") is None)
                       for s in seasons_with_counting)
     obp_den = ab + bb + hbp + sf
@@ -1269,7 +1300,7 @@ def get_current_pitching_stats(player_id: int) -> Optional[dict]:
     if not connection.db_available():
         return None
 
-    year = _current_year()
+    year = display_season()
     with connection.get_session() as db:
         season_rows = [r for r in crud.get_pitcher_seasons(db, player_id) if r.year == year]
         if not season_rows:
@@ -2408,7 +2439,7 @@ def _score_bdl_candidate(bdl_player: dict, db_player: dict) -> int:
     # is what let a name-twin collision through in the first place.
     latest = db_player.get("latest_season")
     if latest is not None:
-        is_active = latest >= _current_year()
+        is_active = latest >= display_season()
     else:
         is_active = db_player.get("mlb_last_season") is None
     if is_active:
@@ -3870,6 +3901,11 @@ def sync_player_active_status_from_bdl(current_year: int) -> dict:
     # bucket below. Both paginate via `meta.next_cursor`; failures
     # log and degrade silently so a flaky BDL endpoint can't block
     # the rest of the sync.
+    # A list that failed part-way is INCOMPLETE: a player missing from it may
+    # simply be on the page that didn't arrive. Retirement is then skipped for
+    # the whole night (activation still runs — it only needs a positive signal).
+    lists_complete = {"ok": True}
+
     def _paginate_ids(path: str, id_picker) -> set[int]:
         out: set[int] = set()
         cursor: Optional[str] = None
@@ -3881,8 +3917,9 @@ def sync_player_active_status_from_bdl(current_year: int) -> dict:
                 data = _bdl_get_json(path, params)
             except Exception as exc:
                 log.warning(
-                    "sync_active_status: %s page failed: %s", path, exc,
+                    "sync_active_status: %s page failed: %s — no retirements tonight", path, exc,
                 )
+                lists_complete["ok"] = False
                 break
             for entry in (data.get("data") or []):
                 pid = id_picker(entry)
@@ -4053,10 +4090,18 @@ def sync_player_active_status_from_bdl(current_year: int) -> dict:
         # check `pitching_gp`; batters check `batting_gp`; two-way
         # players (Ohtani) get one fetch per bdl_id and each side
         # checks the field that's relevant to its bio table.
+        # The "has he played?" season is the one users see (display_season), not
+        # the calendar year: from Jan 1 until the new season's first games, nobody
+        # has a game in the new year, and the calendar year stripped every free
+        # agent of his protection and stamped him retired.
+        guard_season = display_season()
+        if retirement_candidates and not lists_complete["ok"]:
+            counts["retire_skipped_incomplete_lists"] = len(retirement_candidates)
+            retirement_candidates = []
         if retirement_candidates:
             candidate_bdl_ids = list({c[2] for c in retirement_candidates})
             gp_rows = _fetch_bdl_batch_stats(
-                candidate_bdl_ids, current_year,
+                candidate_bdl_ids, guard_season,
             )
             for side, player_id, bdl_id, row in retirement_candidates:
                 stat_row = gp_rows.get(bdl_id) or {}
@@ -4083,7 +4128,7 @@ def sync_player_active_status_from_bdl(current_year: int) -> dict:
                 our_gp = (
                     db.query(func.count(gamelog_model.game_id))
                     .filter(gamelog_model.player_id == player_id,
-                            gamelog_model.season   == current_year)
+                            gamelog_model.season   == guard_season)
                     .scalar()
                 ) or 0
                 if our_gp > 0:
@@ -6568,7 +6613,7 @@ def get_batting_gamelog_response(
     if not connection.db_available():
         return None
     if season is None:
-        season = _current_year()
+        season = display_season()
 
     with connection.get_session() as db:
         rows  = crud.get_batting_gamelogs(db, player_id, season=season)
@@ -6597,7 +6642,7 @@ def get_pitching_gamelog_response(
     if not connection.db_available():
         return None
     if season is None:
-        season = _current_year()
+        season = display_season()
 
     with connection.get_session() as db:
         rows  = crud.get_pitching_gamelogs(db, player_id, season=season)
@@ -7452,7 +7497,7 @@ def _career_sum_known(table, col):
     "not recorded" (SF before 1954, say), which careers have always read as 0,
     so those still sum as before. Portable SQL (no Postgres-only bool_or)."""
     played = table.H.isnot(None) if table is _PlayerSeason else table.IP.isnot(None)
-    unknown = func.max(case((and_(table.year >= _current_year(), played, col.is_(None)), 1), else_=0))
+    unknown = func.max(case((and_(table.year >= display_season(), played, col.is_(None)), 1), else_=0))
     return case((unknown == 1, None), else_=func.sum(col))
 
 
