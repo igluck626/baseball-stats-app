@@ -1150,3 +1150,46 @@ struct RecordAdjustmentTests {
         )
     }
 }
+
+/// The winner of a balldontlie game on its card (`BDLGame.toGame`). It was nil for every game, so a final card dimmed
+/// BOTH teams and, before the server's after-game record landed, showed the pre-game record under a final score.
+@Suite struct FinalCardWinnerTests {
+    private func game(status: String, home: Int?, away: Int?) -> Game {
+        BDLGame(
+            id: 1, homeTeam: team(10, "HOM"), awayTeam: team(20, "AWY"),
+            homeTeamData: BDLTeamData(hits: nil, runs: home, errors: nil, inningScores: nil),
+            awayTeamData: BDLTeamData(hits: nil, runs: away, errors: nil, inningScores: nil),
+            date: "2026-09-20T17:05:00Z", status: status, venue: nil, period: 9, displayClock: nil,
+            scoringSummary: nil, season: 2026, seasonType: "regular", postseason: false,
+            homeTeamName: "Home", awayTeamName: "Away",
+        ).toGame()
+    }
+
+    @Test func aFinalGameNamesItsWinner() {
+        let g = game(status: "STATUS_FINAL", home: 5, away: 3)
+        #expect(g.teams.home.isWinner == true && g.teams.away.isWinner == false)
+        let r = game(status: "STATUS_FINAL", home: 2, away: 7)
+        #expect(r.teams.home.isWinner == false && r.teams.away.isWinner == true)
+    }
+
+    @Test func noWinnerUntilTheGameIsFinalOrWithoutAClearScore() {
+        let live = game(status: "STATUS_IN_PROGRESS", home: 5, away: 3)
+        #expect(live.teams.home.isWinner == nil && live.teams.away.isWinner == nil)
+        let tie = game(status: "STATUS_FINAL", home: 4, away: 4)
+        #expect(tie.teams.home.isWinner == nil)
+        let noScore = game(status: "STATUS_FINAL", home: nil, away: 3)
+        #expect(noScore.teams.away.isWinner == nil)
+    }
+
+    @Test func theFinalCardRecordMovesWithTheWinner() {
+        let g = game(status: "STATUS_FINAL", home: 5, away: 3)
+        let entry = GameRecordEntry(
+            gamePk: 1, final: true, postseason: false, played: true, forfeit: nil,
+            away: .init(team: "AWY", before: .init(w: 75, l: 75), after: nil),
+            home: .init(team: "HOM", before: .init(w: 80, l: 70), after: nil))
+        #expect(GameRecordDisplay.record(entry, home: true, cardIsFinal: true, wonOnCard: g.teams.home.isWinner)
+                == .init(w: 81, l: 70))
+        #expect(GameRecordDisplay.record(entry, home: false, cardIsFinal: true, wonOnCard: g.teams.away.isWinner)
+                == .init(w: 75, l: 76))
+    }
+}

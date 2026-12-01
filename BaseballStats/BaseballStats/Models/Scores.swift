@@ -1955,18 +1955,27 @@ extension BDLGame {
             statusCode:        nil,
             codedGameState:    nil,
         )
+        // The winner of a FINAL game, from the score. Left nil it dimmed both teams on
+        // every final card and let the record fall back to the pre-game one under a
+        // final score; nil still for a game that isn't final or has no clear score.
+        let awayRuns = awayTeamData?.runs, homeRuns = homeTeamData?.runs
+        var awayWon: Bool?, homeWon: Bool?
+        if abstract == "Final", let a = awayRuns, let h = homeRuns, a != h {
+            awayWon = a > h
+            homeWon = h > a
+        }
         let awayInfo = GameTeam(
             team:           awayTeam.toTeamInfo(),
-            score:          awayTeamData?.runs,
+            score:          awayRuns,
             leagueRecord:   nil,
-            isWinner:       nil,
+            isWinner:       awayWon,
             probablePitcher: nil,
         )
         let homeInfo = GameTeam(
             team:           homeTeam.toTeamInfo(),
-            score:          homeTeamData?.runs,
+            score:          homeRuns,
             leagueRecord:   nil,
-            isWinner:       nil,
+            isWinner:       homeWon,
             probablePitcher: nil,
         )
         return Game(
