@@ -173,16 +173,11 @@ final class PlayerCompareViewModel: ObservableObject {
 
     /// Stat rows for the current comparison type (batting vs pitching).
     /// Both the frozen label column and the value columns read this, so
-    /// filtering here keeps the two panes aligned.
+    /// filtering here keeps the two panes aligned. Every mode shows every row:
+    /// a range mode's OPS+ / ERA+ follow the server's career rule over the
+    /// seasons in range (aggregateBatting / aggregatePitching).
     fileprivate var stats: [CompareStat] {
-        let base = (comparisonType?.isPitcher ?? false) ? Self.pitchingStats : Self.battingStats
-        // ERA+ is park/league-adjusted. Range modes drop the row (kept from when
-        // the app averaged it by innings); Career / Per-162 show the server's
-        // career_totals value.
-        if mode == .yearRange || mode == .ageRange {
-            return base.filter { $0.label != "ERA+" }
-        }
-        return base
+        (comparisonType?.isPitcher ?? false) ? Self.pitchingStats : Self.battingStats
     }
 
     // MARK: Range bounds + defaults
