@@ -23,9 +23,9 @@ final class ProfileUIState: ObservableObject {
     @Published var visiblePitchingColumns: Set<String> = PlayerProfileScreen.defaultPitchingColumns
     @Published var battingSort = CareerSort(key: "Year", direction: .descending)
     @Published var pitchingSort = CareerSort(key: "Year", direction: .descending)
-    @Published var gameLogYear = Calendar.current.component(.year, from: Date())
+    @Published var gameLogYear = CurrentSeason.year
     @Published var gameLogScope: GameLogScope = .regular
-    @Published var postseasonGameLogYear = Calendar.current.component(.year, from: Date())
+    @Published var postseasonGameLogYear = CurrentSeason.year
     @Published var selectedSeasons: Set<Int> = []
 
     /// Retired players open on Career, active players on Overview — the

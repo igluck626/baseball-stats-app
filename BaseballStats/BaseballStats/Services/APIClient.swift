@@ -381,6 +381,14 @@ final class APIClient {
         return try await get(url)
     }
 
+    /// `GET /season/current` — the season the app calls "this season" (the latest with
+    /// games played, never the calendar year). See `CurrentSeason`.
+    func getCurrentSeason() async throws -> Int {
+        struct Body: Codable { let season: Int }
+        let body: Body = try await get(try buildURL(path: "/season/current"))
+        return body.season
+    }
+
     /// `GET /season/countdown` — the offseason countdown's next milestone, or
     /// every field null while a season is on.
     func getSeasonCountdown() async throws -> SeasonCountdown {

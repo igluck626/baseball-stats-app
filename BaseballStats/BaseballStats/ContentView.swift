@@ -96,6 +96,8 @@ struct ContentView: View {
             SeriesStore.shared.watch(liveStore)
             await SeriesStore.shared.loadCurrentIfPostseason()
         }
+        // "This season" for every current-season screen (see `CurrentSeason`).
+        .task { await CurrentSeason.ensureLoaded() }
         .fullScreenCover(isPresented: showingAsk) {
             AskView(ask: scene.ask)
                 // The cover is presented from outside the `.environment` above,

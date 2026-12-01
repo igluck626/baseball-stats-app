@@ -282,7 +282,7 @@ final class PlayerViewModel: ObservableObject {
     /// `latest_season` (older responses, fixtures) and for the genuinely
     /// season-less player, where it is the only signal there is.
     var isRetired: Bool {
-        let currentYear = Calendar.current.component(.year, from: Date())
+        let currentYear = CurrentSeason.year
         if let latest = player.latest_season {
             return latest < currentYear
         }
@@ -648,7 +648,7 @@ final class PlayerViewModel: ObservableObject {
         var diagBDLDirect = "not fetched"
 
         if hasFinal {
-            let season = Calendar.current.component(.year, from: Date())
+            let season = CurrentSeason.year
             let rows = (try? await bdl.getSeasonStats(
                 playerIds: [bdlPlayerId], season: season,
             )) ?? []

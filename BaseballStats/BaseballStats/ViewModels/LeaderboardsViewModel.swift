@@ -175,7 +175,7 @@ final class LeaderboardsViewModel: ObservableObject {
     static let maxLimit:     Int = 100
 
     static var currentYear: Int {
-        Calendar.current.component(.year, from: Date())
+        CurrentSeason.year
     }
 
     /// Inclusive bounds for the year-range slider. Floor is 1871 —

@@ -22,7 +22,7 @@ import UIKit
 /// can be instantiated in `PlayerProfileView.init` without depending
 /// on a static on the surrounding struct.
 fileprivate var currentOverviewSeason: Int {
-    Calendar.current.component(.year, from: Date())
+    CurrentSeason.year
 }
 
 /// A player's profile. Its on-screen choices (tab, side, Career table settings,
@@ -617,7 +617,7 @@ struct PlayerProfileScreen: View {
     /// in 2026 — and this line put the word "Retired" in his header. Same
     /// field, same staleness, a different consumer from the tab selection.
     private var isActive: Bool {
-        let currentYear = Calendar.current.component(.year, from: Date())
+        let currentYear = CurrentSeason.year
         if let latest = player.latest_season { return latest >= currentYear }
         guard let last = player.mlb_last_season else { return true }
         return last >= currentYear
@@ -907,7 +907,7 @@ struct PlayerProfileScreen: View {
     /// Pinned to a single source of truth so Recent Games and League
     /// Rankings are guaranteed to ask about the same year.
     private static var overviewSeason: Int {
-        Calendar.current.component(.year, from: Date())
+        CurrentSeason.year
     }
 
     /// Today's Eastern date, `yyyy-MM-dd` — what the postseason window rules read.

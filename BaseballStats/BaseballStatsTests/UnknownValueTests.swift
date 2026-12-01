@@ -268,6 +268,24 @@ struct UnknownValueTests {
         #expect(UnknownRule.earnedRunWeight(er: nil, era: nil, ip: 180) == nil)
     }
 
+    /// "This season" across Jan 1 (`CurrentSeason`): the service's answer when it has one; otherwise the previous
+    /// season in January–March and the calendar year from April. The unknown-cell rule follows it, so a 2026 cell the
+    /// server left unknown stays unknown on Jan 1 instead of summing as 0.
+    @Test func currentSeasonAcrossJanuaryFirst() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/New_York")!
+        func d(_ y: Int, _ m: Int, _ day: Int) -> Date { cal.date(from: DateComponents(year: y, month: m, day: day, hour: 12))! }
+        #expect(CurrentSeason.guess(now: d(2026, 12, 31)) == 2026)
+        #expect(CurrentSeason.guess(now: d(2027, 1, 1)) == 2026)
+        #expect(CurrentSeason.guess(now: d(2027, 3, 31)) == 2026)
+        #expect(CurrentSeason.guess(now: d(2027, 4, 1)) == 2027)
+        CurrentSeason.setForTesting(2026)
+        #expect(CurrentSeason.year == 2026 && UnknownRule.currentSeason == 2026)
+        CurrentSeason.setForTesting(2027)
+        #expect(CurrentSeason.year == 2027 && UnknownRule.currentSeason == 2027)
+        CurrentSeason.setForTesting(nil)
+    }
+
     // MARK: Today's overlay
 
     /// balldontlie's own /stats lines for two real finals (fetched 2026-10-18):

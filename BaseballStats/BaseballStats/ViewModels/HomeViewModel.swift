@@ -623,7 +623,7 @@ final class HomeViewModel: ObservableObject {
     /// header order.
     func loadTeamLeaders(bdlTeamId: Int) async {
         guard let lahmanCode = bdlToLahmanTeamId[bdlTeamId] else { return }
-        let year = Calendar.current.component(.year, from: Date())
+        let year = CurrentSeason.year
         isLoadingLeaders = true
         async let batting  = Self.fetchLeaderGroups(
             stats: Self.battingLeaderStats, year: year,
@@ -731,7 +731,7 @@ final class HomeViewModel: ObservableObject {
         // backend ignores `year` there; the optional `yearFrom`/`yearTo`
         // window those modes instead (nil = full franchise history).
         let resolvedYear: Int? = mode == "season"
-            ? (year ?? Calendar.current.component(.year, from: Date()))
+            ? (year ?? CurrentSeason.year)
             : nil
         let outer = try? await api.getLeaderboard(
             stat: stat, year: resolvedYear,

@@ -77,7 +77,7 @@ final class StandingsViewModel: ObservableObject {
     private let favorites: FavoriteTeamStore
 
     static var currentYear: Int {
-        Calendar.current.component(.year, from: Date())
+        CurrentSeason.year
     }
 
     init(

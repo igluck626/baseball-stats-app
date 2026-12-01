@@ -36,7 +36,7 @@ final class GameLogsViewModel: ObservableObject {
     /// Year to default to on first appearance. Matches the season picker's
     /// upper bound so a fresh load lands on "this year."
     static var currentYear: Int {
-        Calendar.current.component(.year, from: Date())
+        CurrentSeason.year
     }
 
     /// Lowest selectable season — the player's debut, clamped to 1898 (the
@@ -168,7 +168,7 @@ struct GameLogsView: View {
          scope: Binding<GameLogScope> = .constant(.regular),
          postseasonSeasons: [Int] = [],
          postseasonRecord: PlayerPostseason? = nil,
-         postseasonYear: Binding<Int> = .constant(Calendar.current.component(.year, from: Date()))) {
+         postseasonYear: Binding<Int> = .constant(CurrentSeason.year)) {
         self.playerId = player.player_id
         self.isPitcher = isPitcher
         self.player = player

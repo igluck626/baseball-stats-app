@@ -110,7 +110,7 @@ enum UnknownRule {
     static let pitchingSeasonUnknownable: Set<String> = ["R", "HBP"]
 
     /// The server's current season: its calendar year.
-    static var currentSeason: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
+    static var currentSeason: Int { CurrentSeason.year }
 
     /// A career (or multi-season) sum: nil when a played row of the current
     /// season has the column unknown, otherwise the sum with a past NULL as 0.
