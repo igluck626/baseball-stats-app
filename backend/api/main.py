@@ -1071,6 +1071,17 @@ def _run_nightly_update() -> None:
         # the failure on the run row — but the try/except stays for symmetry
         # with every sibling phase and to cover an import-time surprise. A
         # check that can break the nightly is worse than no check.
+        # Ask records are kept 12 months, then deleted (Isaac 2026-12-01; the privacy policy
+        # says so). Background work, so it reads the real table; named public. anyway.
+        try:
+            with connection.get_session() as db:
+                gone = db.execute(_sa_text(
+                    "DELETE FROM public.ask_log WHERE created_at < now() - interval '365 days'")).rowcount
+                db.commit()
+            log.info("[nightly] ask-log retention: %d record(s) older than 12 months deleted", gone or 0)
+        except Exception as exc:
+            log.error(f"[nightly] ask-log retention FAILED (non-fatal): {exc}")
+
         log.info("[nightly] starting reconciliation phase")
         try:
             recon = gamelog_recon.run_reconciliation(current_year)
@@ -3530,6 +3541,28 @@ def season_phase_span(season: int = Query(..., description="Season year, e.g. 20
     if body is None:
         raise HTTPException(status_code=503, detail="season phase not derived yet")
     return body
+
+
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+
+
+def _static_page(name: str):
+    from fastapi.responses import HTMLResponse
+    with open(os.path.join(_STATIC_DIR, name), encoding="utf-8") as f:
+        return HTMLResponse(f.read(), headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/privacy")
+def privacy_policy():
+    """The app's privacy policy (backend/static/privacy.html) — the URL App Store Connect and
+    the app's Settings link to. Apple requires one for every app."""
+    return _static_page("privacy.html")
+
+
+@app.get("/support")
+def support_page():
+    """The app's support page (backend/static/support.html) — App Store Connect's support URL."""
+    return _static_page("support.html")
 
 
 @app.get("/bdl/mlb/v1/{endpoint}")
