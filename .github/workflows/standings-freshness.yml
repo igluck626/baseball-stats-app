@@ -30,7 +30,10 @@ env:
   # running; once it reports how many refreshes land and when, set this from the
   # observed interval plus one missed run, and delete this paragraph.
   MAX_AGE_HOURS: '26'
-  STANDINGS_URL: 'https://baseball-stats-app-production-0ef1.up.railway.app/teams/standings?year=2026'
+  # The year is the UTC calendar year — the season the nightly refreshes — read at run
+  # time. It was hard-coded to 2026, which would have frozen the stamp on Jan 1 and
+  # failed every run after.
+  STANDINGS_BASE: 'https://baseball-stats-app-production-0ef1.up.railway.app/teams/standings?year='
   # Refresh EVENTS, one line per observed change. Appending only on change is
   # what keeps this a readable history of the update chain rather than a commit
   # every three hours saying nothing happened.
@@ -48,7 +51,14 @@ jobs:
           set -euo pipefail
           # To a file, not a shell variable: the payload is all 30 rows and
           # passing it through argv invites quoting failures for no benefit.
-          curl -sS --max-time 30 --retry 3 --retry-delay 5 "$STANDINGS_URL" -o standings.json
+          year="$(date -u +%Y)"
+          code="$(curl -sS --max-time 30 --retry 3 --retry-delay 5 -w '%{http_code}' -o standings.json "${STANDINGS_BASE}${year}")"
+          if [ "$code" = "404" ]; then
+            # From Jan 1 until balldontlie publishes the new season's standings there is
+            # nothing to refresh: the nightly has no rows to stamp. Not a stall.
+            { echo "status=no_season_yet"; echo "age_hours=-1"; echo "stamp=none"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import datetime, json, os
           payload = json.load(open("standings.json"))
@@ -99,7 +109,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fail when the chain has stalled
-        if: steps.check.outputs.status != 'ok'
+        if: steps.check.outputs.status != 'ok' && steps.check.outputs.status != 'no_season_yet'
         run: |
           echo "::error::standings last_updated is ${{ steps.check.outputs.age_hours }}h old (limit ${MAX_AGE_HOURS}h, stamp ${{ steps.check.outputs.stamp }})"
           echo "A failed scheduled run is the alert: GitHub emails the repository owner."
