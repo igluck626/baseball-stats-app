@@ -97,9 +97,16 @@ _IMAGE_FILL_COOLDOWN_SECONDS = 300
 # ---------------------------------------------------------------------------
 # Schema
 # ---------------------------------------------------------------------------
+# ⚠️ EVERY statement names the table `public.news_articles`, never bare. User
+# requests run with search_path = visible, public (the Negro Leagues switch,
+# nel_visibility.py), and `ensure_news_table()` runs on every /news request: a
+# bare CREATE TABLE IF NOT EXISTS made an EMPTY visible.news_articles on the
+# first request after the switch went on (2026-11-28), and every read then hit
+# that copy — Home's news section vanished for three days while the real table
+# kept filling.
 
 _CREATE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS news_articles (
+CREATE TABLE IF NOT EXISTS public.news_articles (
     id           BIGSERIAL PRIMARY KEY,
     source       TEXT NOT NULL,
     source_name  TEXT NOT NULL,
@@ -122,11 +129,11 @@ CREATE TABLE IF NOT EXISTS news_articles (
 # powers the team-scoped newest-first query.
 _CREATE_URL_INDEX_SQL  = (
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_news_articles_url "
-    "ON news_articles (url)"
+    "ON public.news_articles (url)"
 )
 _CREATE_TEAM_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS ix_news_team_published "
-    "ON news_articles (team_code, published_at DESC)"
+    "ON public.news_articles (team_code, published_at DESC)"
 )
 
 
@@ -272,7 +279,7 @@ def _ensure_images(team_codes) -> None:
 # missing column. Omitting it here means new rows get NULL and, crucially, that
 # re-ingesting an existing article no longer refreshes a stored image URL.
 _UPSERT_SQL = text("""
-    INSERT INTO news_articles
+    INSERT INTO public.news_articles
         (source, source_name, team_code, title, summary, url, published_at, fetched_at)
     VALUES
         (:source, :source_name, :team_code, :title, :summary, :url, :published_at, now())
@@ -366,7 +373,7 @@ def refresh_news() -> dict:
     try:
         with connection.get_session() as db:
             result = db.execute(text(
-                "DELETE FROM news_articles "
+                "DELETE FROM public.news_articles "
                 "WHERE published_at < now() - make_interval(days => :days)"
             ), {"days": _RETENTION_DAYS})
             pruned = result.rowcount or 0
@@ -409,7 +416,7 @@ def get_news(team: Optional[str] = None, limit: int = 20) -> list[dict]:
         # image_url is intentionally NOT selected — the column survives for
         # deploy-ordering safety but is never read back out.
         "SELECT id, source_name, team_code, title, summary, url, published_at "
-        "FROM news_articles "
+        "FROM public.news_articles "
     )
     params: dict = {"limit": limit}
     if team:

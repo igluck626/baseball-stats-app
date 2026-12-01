@@ -104,7 +104,7 @@ def _columns(conn, schema: str, table: str) -> list:
 def ensure_views(engine) -> dict:
     """With the switch on: make or remake the views so each has exactly its table's columns, then turn filtering on.
     Off: filtering off, nothing touched. Any failure leaves filtering off and is logged (never an error to users)."""
-    _state.update(switch=switch_on(), filtering=False, error=None)
+    _state.update(switch=switch_on(), filtering=False, error=None, stray=[])
     if not _state["switch"]:
         _state["views"] = "not used (switch off)"
         return dict(_state)
@@ -127,8 +127,20 @@ def ensure_views(engine) -> dict:
                     remade.append(table)
                 if _columns(conn, SCHEMA, table) != want:
                     raise RuntimeError(f"view {table} doesn't match its table after remaking it")
-        _state.update(filtering=True, views=f"{len(VIEWS)} ok" + (f", remade {remade}" if remade else ""))
+            # Anything in the schema that is NOT one of our views was made there by mistake: a user request runs
+            # with search_path = visible, public, so a bare CREATE TABLE IF NOT EXISTS lands HERE and every read of
+            # that name then hits the empty copy (news_articles, 2026-11-28: Home's news vanished for three days).
+            # Reported, never dropped: removing a table is a database write that needs a person.
+            stray = [r[0] for r in conn.execute(text(
+                "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = :s AND c.relkind IN ('r', 'p', 'm', 'f') ORDER BY 1"), {"s": SCHEMA})]
+        _state.update(filtering=True, stray=stray,
+                      views=f"{len(VIEWS)} ok" + (f", remade {remade}" if remade else "")
+                      + (f", STRAY TABLES {stray}" if stray else ""))
         log.info("[negro-leagues] hidden from user requests (views: %s)", _state["views"])
+        if stray:
+            log.error("[negro-leagues] tables in schema %s that shadow the real ones for user requests: %s — a bare "
+                      "CREATE made them; name the table public.<name> in that code, then drop them", SCHEMA, stray)
     except Exception as e:  # noqa: BLE001
         _state.update(filtering=False, views="failed", error=f"{type(e).__name__}: {e}")
         log.error("[negro-leagues] HIDE_NEGRO_LEAGUES is on but the views failed, so nothing is hidden: %s", _state["error"])
@@ -166,4 +178,5 @@ def install(engine) -> None:
 
 def status() -> dict:
     return {"switch": _state["switch"], "filtering": _state["filtering"], "views": _state["views"],
-            **({"error": _state["error"].split(":")[0]} if _state["error"] else {})}
+            **({"error": _state["error"].split(":")[0]} if _state["error"] else {}),
+            **({"stray_tables": list(_state["stray"])} if _state.get("stray") else {})}

@@ -169,6 +169,21 @@ check("a view that can't be made leaves filtering OFF (users see everything, no 
 check("...and the status shows the error kind only", nv.status().get("error") == "ProgrammingError", nv.status())
 nv.VIEWS.clear(); nv.VIEWS.update(saved)
 check("fixed, the next check turns it back on", nv.ensure_views(eng)["filtering"] is True)
+print("a stray table in the schema")
+with eng.begin() as c:
+    c.execute(text("CREATE TABLE visible.news_articles (id int)"))
+st = nv.ensure_views(eng)
+check("a table made in the views' schema by a bare CREATE is reported, filtering stays on, nothing dropped",
+      st["filtering"] is True and "STRAY TABLES ['news_articles']" in st["views"]
+      and nv.status().get("stray_tables") == ["news_articles"]
+      and q("SELECT to_regclass('visible.news_articles') IS NOT NULL")[0][0] is True, (st, nv.status()))
+with eng.begin() as c:
+    c.execute(text("DROP TABLE visible.news_articles"))
+check("...and once it's gone the status no longer mentions it", "stray_tables" not in nv.ensure_views(eng) | nv.status())
+src = open(os.path.join(HERE, "..", "api", "news_service.py")).read()
+import re  # noqa: E402
+bare = [m.group(0) for m in re.finditer(r"(?:TABLE IF NOT EXISTS|INTO|FROM|ON)\s+news_articles\b", src)]
+check("news_service names its table public.news_articles in every statement (it runs on user requests)", bare == [], bare)
 os.environ.pop("HIDE_NEGRO_LEAGUES")
 check("switching off turns filtering off (the views stay, unused)", nv.ensure_views(eng)["filtering"] is False
       and len(q("SELECT * FROM players", True)) == 3)
