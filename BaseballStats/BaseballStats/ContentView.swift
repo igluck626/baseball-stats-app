@@ -102,8 +102,13 @@ struct ContentView: View {
             AskView(ask: scene.ask)
                 // The cover is presented from outside the `.environment` above,
                 // so it doesn't inherit it: profiles opened from Ask need the
-                // store handed in here.
+                // store handed in here — and the shared objects too. Without
+                // `navigation`, tapping an All-Time Rankings row on a profile
+                // opened from Ask read a missing object and crashed the app.
                 .environment(\.profileUIStore, scene.profiles)
+                .environmentObject(navigation)
+                .environmentObject(scene)
+                .environmentObject(liveStore)
                 #if DEBUG
                 .sizeClassFlipHarness(id: "harness.flipSizeClass.ask")   // a UI-test hook
                 #endif

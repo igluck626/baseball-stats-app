@@ -133,6 +133,9 @@ struct AllTimeRankingsCard: View {
     /// Used by row taps to push the user into the Leaderboards tab
     /// with mode=career + the tapped stat preselected.
     @EnvironmentObject private var navigation: AppNavigation
+    /// To close Ask when a row is tapped on a profile opened from it: the jump
+    /// goes to the Leaderboards tab, which sits behind Ask's full-screen cover.
+    @EnvironmentObject private var scene: SceneState
 
     init(playerId: Int, isPitcher: Bool) {
         _vm = StateObject(wrappedValue: AllTimeRankingsViewModel(
@@ -212,6 +215,7 @@ struct AllTimeRankingsCard: View {
                 playerKind: vm.isPitcher ? .pitcher : .batter,
                 stat: r.stat
             )
+            scene.ask.presented = false     // no-op unless the profile is in Ask
         } label: {
             HStack(spacing: 12) {
                 rankBadge(rank: r.rank)
