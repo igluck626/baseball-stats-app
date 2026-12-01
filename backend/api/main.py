@@ -1040,6 +1040,16 @@ def _run_nightly_update() -> None:
         except Exception as exc:
             log.error(f"[nightly] team-stints phase FAILED (non-fatal): {exc}")
 
+        # Team and league on this season's rows, from the stints just written (a missing
+        # team ← the last club; league ← the league of the club last played for). Nothing
+        # else sets them since the Baseball-Reference download went. Non-fatal.
+        try:
+            tl = nightly_update._fill_team_league(current_year)
+            log.info("[nightly] team/league fill done: team_filled=%d league_set=%d unplaced=%d",
+                     tl["team_filled"], tl["league_set"], tl["unplaced"])
+        except Exception as exc:
+            log.error(f"[nightly] team/league fill FAILED (non-fatal): {exc}")
+
         # Team-totals drift check: our per-team sums (the stints just rewritten)
         # against balldontlie's team season totals, which the Season Stats card
         # shows. Logs every club/stat beyond the threshold; a stat we can't

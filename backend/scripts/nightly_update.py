@@ -1334,3 +1334,93 @@ def _update_stints(current_year: int) -> dict:
                     sum(summary["unmapped"].values()), summary["unmapped"])
     return summary
 
+
+
+# The stint tables keep Retrosheet's code for a club; the season tables (and
+# team_seasons) keep Lahman's. For a current club the two differ only for the Angels.
+_STINT_TO_SEASON_CODE = {"ANA": "LAA"}
+
+
+def _team_league_changes(db, current_year: int):
+    """The changes `_fill_team_league` makes, without making them: ({table: [update dicts]}, summary).
+    Kept apart so a dry run (or a one-time backfill plan) computes exactly what the nightly writes."""
+    from sqlalchemy import text as _text
+    summary = {"team_filled": 0, "league_set": 0, "unplaced": 0}
+    changes = {"player_seasons": [], "pitcher_seasons": []}
+    team_lg = dict(db.execute(_text(
+        "SELECT team_id, league FROM team_seasons WHERE year = :yr AND league IS NOT NULL"),
+        {"yr": current_year}).fetchall())
+    if not team_lg:
+        summary["skipped"] = "no team_seasons rows"
+        return changes, summary
+
+    def place(code):
+        code = _STINT_TO_SEASON_CODE.get(code, code)
+        return code if code in team_lg else None
+
+    last = {}
+    for tbl in ("player_season_stints", "pitcher_season_stints"):
+        rows = db.execute(_text(
+            f"SELECT DISTINCT ON (player_id) player_id, team FROM {tbl} "
+            f"WHERE year = :yr ORDER BY player_id, stint_order DESC"), {"yr": current_year}).fetchall()
+        last[tbl] = {pid: team for pid, team in rows}
+
+    for tbl, own, other in (("player_seasons", "player_season_stints", "pitcher_season_stints"),
+                            ("pitcher_seasons", "pitcher_season_stints", "player_season_stints")):
+        for pid, team, league in db.execute(_text(
+                f"SELECT player_id, team, league FROM {tbl} WHERE year = :yr ORDER BY player_id"),
+                {"yr": current_year}):
+            raw = last[own].get(pid) or last[other].get(pid)
+            stint = place(raw) if raw else None
+            if raw and stint is None:
+                summary["unplaced"] += 1
+            new_team = team if team else stint
+            lg_club = stint or (team if team in team_lg else None)
+            new_league = team_lg.get(lg_club) if lg_club else None
+            if new_league is None:
+                new_league = league
+            if new_team != team or new_league != league:
+                changes[tbl].append({"pid": pid, "yr": current_year, "team": new_team, "lg": new_league,
+                                     "old_team": team, "old_lg": league})
+                summary["team_filled"] += int(new_team != team)
+                summary["league_set"] += int(new_league != league)
+    return changes, summary
+
+
+def _fill_team_league(current_year: int) -> dict:
+    """Give every CURRENT-season row (player_seasons / pitcher_seasons) a team and a
+    league, from our own data. Runs after `_update_stints`.
+
+    Why: until 2026-10-21 the Baseball-Reference WAR download set both every night
+    (ecc5a04 removed it). Nothing else writes `league` for the current season, and
+    the nightly's own stat upsert never writes `team` or `league`, so a player's
+    first row of a season came out with neither — and the AL / NL leaderboard
+    filters, WAR and OPS+ / ERA+ all skip a row without them.
+
+      • team: filled ONLY when missing, with the club of the player's last stint
+        (his last club in the game logs — the season row's convention). A team the
+        roster sync wrote is left alone: it also stands for the player's current
+        club, which the bio reads.
+      • league: the league of the club he last played for (his last stint; with no
+        stint yet, the row's own team). Set when missing or different, so a trade
+        across leagues moves it, as the old download did.
+
+    Stints come from the same side's table, else the other side's (a position
+    player's pitching row has its club on his batting stints). Writes codes, never
+    city names. A club we can't place in team_seasons is skipped, never guessed.
+    Non-fatal for the rest of the nightly."""
+    from sqlalchemy import text as _text
+    with connection.get_session() as db:
+        changes, summary = _team_league_changes(db, current_year)
+        if summary.get("skipped"):
+            log.warning("team/league fill: no team_seasons rows for %d — skipped", current_year)
+            return {"team_filled": 0, "league_set": 0, "unplaced": 0}
+        for tbl, updates in changes.items():
+            if updates:
+                db.execute(_text(f"UPDATE {tbl} SET team = :team, league = :lg "
+                                 f"WHERE player_id = :pid AND year = :yr"), updates)
+        db.commit()
+    if summary["unplaced"]:
+        log.warning("team/league fill: %d row(s) whose last club isn't in team_seasons %d — left as they were",
+                    summary["unplaced"], current_year)
+    return summary
