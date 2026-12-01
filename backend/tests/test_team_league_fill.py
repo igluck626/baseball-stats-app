@@ -7,10 +7,12 @@ neither (Jack Anderson's 2026 pitching row: no team, so no WAR; Yunior Marte's: 
 league, so missing from the NL leaderboard filter).
 
 ⚠️ THE CHECKS THAT MATTER:
-  • a missing team is filled with the player's LAST club in the game logs (last stint),
-    from the same side's stints, else the other side's
-  • a team that is already there is never replaced — the roster sync's team also stands
-    for the player's current club, which the bio reads
+  • a row's team is the player's LAST club in the game logs (last stint), from the same
+    side's stints, else the other side's — also over a team the roster sync wrote after
+    he moved (Shawn Ross: TOR → PIT, the club he played for; Isaac, option B, 2026-12-01)
+  • a row with no stint keeps its team (the roster sync's club for a player yet to play)
+  • the roster sync (data_service._apply_team_to_season_rows) no longer relabels a row of
+    a player who has played this season; a row with no games yet still takes his club
   • league = the league of the club he last played for (last stint), else of the row's
     own team; a trade across leagues moves it
   • stint codes are Retrosheet's: ANA lands as LAA; a club not in team_seasons is
@@ -103,21 +105,43 @@ print("filling")
 check("a missing team ← the last club (BOS then MIN → MIN, AL)", row("pit", 1) == ("MIN", "AL"), row("pit", 1))
 check("with no stint on its own side, the other side's (Kingery's pitching row ← CHN, NL)",
       row("pit", 2) == ("CHN", "NL"), row("pit", 2))
-check("a city-name team is left as it is, league from the last club", row("bat", 2) == ("Chicago", "NL"), row("bat", 2))
-check("a team already there is never replaced (TOR kept); league = the club he played for (PIT, NL)",
-      row("bat", 3) == ("TOR", "NL"), row("bat", 3))
+check("a city-name team becomes the last club's code (Chicago → CHN)", row("bat", 2) == ("CHN", "NL"), row("bat", 2))
+check("a roster club written after a move gives way to the club he played for (TOR → PIT, NL)",
+      row("bat", 3) == ("PIT", "NL"), row("bat", 3))
 check("a trade across leagues moves the league (CHA → PIT: AL → NL)", row("bat", 4) == ("PIT", "NL"), row("bat", 4))
 check("no stint yet: league from the row's own team (SFN → NL)", row("pit", 5) == ("SFN", "NL"), row("pit", 5))
 check("Retrosheet's ANA lands as LAA", row("pit", 6) == ("LAA", "AL"), row("pit", 6))
-check("New York + stint NYA: unchanged", row("bat", 7) == ("New York", "AL"), row("bat", 7))
+check("New York + stint NYA → NYA", row("bat", 7) == ("NYA", "AL"), row("bat", 7))
 check("a last club not in team_seasons: left empty, counted", row("pit", 8) == (None, None) and s["unplaced"] == 1, (row("pit", 8), s))
 check("an already-right row is not counted", row("bat", 9) == ("BOS", "AL"))
 check("other seasons untouched", row("pit", 10, Y - 1) == (None, None), row("pit", 10, Y - 1))
-check("the counts: 3 teams filled, 5 leagues set", s["team_filled"] == 3 and s["league_set"] == 5, s)
+check("the counts: 6 teams set, 5 leagues set", s["team_filled"] == 6 and s["league_set"] == 5, s)
 s2 = nu._fill_team_league(Y)
 check("a second run changes nothing", s2["team_filled"] == 0 and s2["league_set"] == 0, s2)
 check("no team_seasons rows for the season: skipped, nothing written",
       nu._fill_team_league(Y + 1) == {"team_filled": 0, "league_set": 0, "unplaced": 0})
+
+print("the roster sync")
+from sqlalchemy.orm import Session                                           # noqa: E402
+import data_service as ds                                                    # noqa: E402
+with eng.begin() as c:
+    c.execute(PlayerSeason.__table__.insert().values(player_id=20, year=Y, team="PIT", league="NL", G=55))
+    c.execute(PlayerSeasonStint.__table__.insert().values(player_id=20, year=Y, team="PIT", stint_order=1))
+    c.execute(PlayerSeason.__table__.insert().values(player_id=21, year=Y, team="PIT", league="NL"))
+    c.execute(PitcherSeason.__table__.insert().values(player_id=22, year=Y, team="SFN", league="NL", G=3))
+    c.execute(PlayerSeasonStint.__table__.insert().values(player_id=22, year=Y, team="SFN", stint_order=1))
+with Session(eng) as db:
+    a20 = ds._apply_team_to_season_rows(db, player_id=20, year=Y, abbr="TOR", create_pitcher=False, create_batter=True)
+    a21 = ds._apply_team_to_season_rows(db, player_id=21, year=Y, abbr="TOR", create_pitcher=False, create_batter=True)
+    a22 = ds._apply_team_to_season_rows(db, player_id=22, year=Y, abbr="NYN", create_pitcher=True, create_batter=False)
+    a23 = ds._apply_team_to_season_rows(db, player_id=23, year=Y, abbr="BOS", create_pitcher=True, create_batter=False)
+    db.commit()
+check("a player who has played keeps his season's club when he moves (PIT stays, nothing reported)",
+      row("bat", 20)[0] == "PIT" and a20 == [], (row("bat", 20), a20))
+check("a player with no games yet takes his roster club (PIT → TOR)", row("bat", 21)[0] == "TOR" and a21 == ["player_seasons:updated"], (row("bat", 21), a21))
+check("a pitching row with a stint on the other side's table counts as played too",
+      row("pit", 22)[0] == "SFN" and a22 == [], (row("pit", 22), a22))
+check("a new player still gets a placeholder row with his club", row("pit", 23)[0] == "BOS" and a23 == ["pitcher_seasons:created"], a23)
 
 print("the orchestrator")
 src = open(os.path.join(HERE, "..", "api", "main.py")).read()

@@ -1040,9 +1040,10 @@ def _run_nightly_update() -> None:
         except Exception as exc:
             log.error(f"[nightly] team-stints phase FAILED (non-fatal): {exc}")
 
-        # Team and league on this season's rows, from the stints just written (a missing
-        # team ← the last club; league ← the league of the club last played for). Nothing
-        # else sets them since the Baseball-Reference download went. Non-fatal.
+        # Team and league on this season's rows, from the stints just written (team ← the
+        # last club played for; league ← that club's league; a row with no games yet keeps
+        # the roster club). Nothing else sets them since the Baseball-Reference download
+        # went, and the team-reconcile phase above no longer relabels a played season. Non-fatal.
         try:
             tl = nightly_update._fill_team_league(current_year)
             log.info("[nightly] team/league fill done: team_filled=%d league_set=%d unplaced=%d",

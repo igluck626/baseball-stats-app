@@ -1374,7 +1374,7 @@ def _team_league_changes(db, current_year: int):
             stint = place(raw) if raw else None
             if raw and stint is None:
                 summary["unplaced"] += 1
-            new_team = team if team else stint
+            new_team = stint or team
             lg_club = stint or (team if team in team_lg else None)
             new_league = team_lg.get(lg_club) if lg_club else None
             if new_league is None:
@@ -1397,10 +1397,11 @@ def _fill_team_league(current_year: int) -> dict:
     first row of a season came out with neither — and the AL / NL leaderboard
     filters, WAR and OPS+ / ERA+ all skip a row without them.
 
-      • team: filled ONLY when missing, with the club of the player's last stint
-        (his last club in the game logs — the season row's convention). A team the
-        roster sync wrote is left alone: it also stands for the player's current
-        club, which the bio reads.
+      • team: the club of the player's last stint (his last club in the game logs —
+        the season row's convention), whenever he has one. A row with no stint yet
+        keeps the team the roster sync gave it. (Isaac, option B, 2026-12-01: the
+        roster sync no longer relabels a played season with the player's new club;
+        a move between seasons shows from Jan 1, on the new season's row.)
       • league: the league of the club he last played for (his last stint; with no
         stint yet, the row's own team). Set when missing or different, so a trade
         across leagues moves it, as the old download did.

@@ -64,6 +64,10 @@ class _DB:
     def __init__(self): self.added = []
     def query(self, model): return _Q()
     def add(self, row): self.added.append(row)
+    def execute(self, *a, **k):          # the "has he played this season" check: no stints
+        class _R:
+            def scalar(self): return False
+        return _R()
 
 
 db = _DB()

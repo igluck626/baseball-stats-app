@@ -3389,8 +3389,21 @@ def _apply_team_to_season_rows(
     presence rather than the roster position so two-way players
     don't lose their batter row to "this player is on the roster
     as a pitcher" inference.
+
+    ⚠️ A player who has PLAYED this season (a stint row, either side) keeps
+    his rows' team: a season row's team is the club he last played for, set
+    by the nightly's `_fill_team_league` from the game logs (Isaac, option B,
+    2026-12-01). Rewriting it with his roster club relabelled a finished
+    season after every offseason move (Shawn Ross's 2026 read Toronto; he
+    played for Pittsburgh). Only a row with no games yet takes the roster
+    club; from Jan 1 the new season's rows carry an offseason move.
     """
+    from sqlalchemy import text as _text
     actions: list[str] = []
+    played = db.execute(_text(
+        "SELECT EXISTS (SELECT 1 FROM player_season_stints WHERE player_id = :p AND year = :y) "
+        "OR EXISTS (SELECT 1 FROM pitcher_season_stints WHERE player_id = :p AND year = :y)"),
+        {"p": player_id, "y": year}).scalar()
     if create_pitcher:
         pit_row = (
             db.query(_PitcherSeason)
@@ -3401,7 +3414,7 @@ def _apply_team_to_season_rows(
         if pit_row is None:
             db.add(_PitcherSeason(player_id=player_id, year=year, team=abbr, source="bdl"))
             actions.append("pitcher_seasons:created")
-        elif pit_row.team != abbr:
+        elif pit_row.team != abbr and not played:
             pit_row.team = abbr
             actions.append("pitcher_seasons:updated")
     if create_batter:
@@ -3414,7 +3427,7 @@ def _apply_team_to_season_rows(
         if bat_row is None:
             db.add(_PlayerSeason(player_id=player_id, year=year, team=abbr, source="bdl"))
             actions.append("player_seasons:created")
-        elif bat_row.team != abbr:
+        elif bat_row.team != abbr and not played:
             bat_row.team = abbr
             actions.append("player_seasons:updated")
     return actions
