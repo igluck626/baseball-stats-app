@@ -60,7 +60,6 @@ srv = pgserver.get_server(tempfile.mkdtemp(prefix="news_alias_"), cleanup_mode="
 eng = create_engine(srv.get_uri())
 main.connection.get_session = session_factory(sessionmaker(bind=eng))
 main.connection.db_available = lambda: True
-main.news_service._ensure_images = lambda codes: None   # no feed fetch from a test
 main.news_service.ensure_news_table()
 now = datetime.datetime(2026, 10, 15, 12, tzinfo=datetime.timezone.utc)
 with main.connection.get_session() as db:
@@ -78,6 +77,11 @@ def titles(team):
 check("ATH (the app's code) finds the Athletics' articles", titles("ATH") == ["A's prospect shows off"], titles("ATH"))
 check("OAK still finds them", titles("OAK") == ["A's prospect shows off"], titles("OAK"))
 check("another team is untouched", titles("LAN") == ["Dodgers rotation set"], titles("LAN"))
+check("no article carries an image (MLB press photos removed, 2026-12-01)",
+      all(a["image_url"] is None for a in main.news(team=None, limit=20)["articles"]))
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api", "news_service.py")).read()
+check("...and the server no longer reads image links from the feed at all",
+      "_image_for" not in src and "_IMAGE_BY_URL" not in src and "_ensure_images" not in src)
 check("league-wide carries both", sorted(titles(None)) == ["A's prospect shows off", "Dodgers rotation set"], titles(None))
 
 print(f"\n{sum(results)}/{len(results)} passed")
