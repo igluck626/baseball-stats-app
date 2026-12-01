@@ -176,9 +176,9 @@ final class PlayerCompareViewModel: ObservableObject {
     /// filtering here keeps the two panes aligned.
     fileprivate var stats: [CompareStat] {
         let base = (comparisonType?.isPitcher ?? false) ? Self.pitchingStats : Self.battingStats
-        // ERA+ is park/league-adjusted; the range-mode IP-weighted average
-        // is too inaccurate to trust (Career / Per-162 use the authoritative
-        // career_totals value instead), so drop the row in range modes.
+        // ERA+ is park/league-adjusted. Range modes drop the row (kept from when
+        // the app averaged it by innings); Career / Per-162 show the server's
+        // career_totals value.
         if mode == .yearRange || mode == .ageRange {
             return base.filter { $0.label != "ERA+" }
         }
@@ -350,7 +350,7 @@ final class PlayerCompareViewModel: ObservableObject {
         if let v = t.OBP      { out["OBP"]  = v }
         if let v = t.SLG      { out["SLG"]  = v }
         if let v = t.OPS      { out["OPS"]  = v }
-        if let v = t.OPS_plus { out["OPS+"] = v }
+        out["OPS+"] = t.OPS_plus          // nil is the server's "—" (a season without one): never the partial sum
         return out
     }
 
@@ -364,7 +364,7 @@ final class PlayerCompareViewModel: ObservableObject {
         if let v = t.WAR      { out["WAR"]  = v }
         if let v = t.ERA      { out["ERA"]  = v }
         if let v = t.WHIP     { out["WHIP"] = v }
-        if let v = t.ERA_plus { out["ERA+"] = v }
+        out["ERA+"] = t.ERA_plus          // nil is the server's "—", as for OPS+
         if let v = t.FIP      { out["FIP"]  = v }
         return out
     }
@@ -506,10 +506,11 @@ final class PlayerCompareViewModel: ObservableObject {
         }()
         let slg: Double? = (ab > 0 && tb != nil) ? tb! / ab : nil
         let ops: Double? = (obp != nil && slg != nil) ? obp! + slg! : nil
-        // OPS+ is park/league-adjusted — aggregate as a PA-weighted average
-        // of the seasonal values (only seasons that carry both OPS+ and PA).
-        let opsPlus = paWeightedAverage(
+        // OPS+ is park/league-adjusted — the server's career rule: PA-weighted,
+        // and "—" when a season with at-bats has none.
+        let opsPlus = UnknownRule.plusCareer(
             seasons, value: { $0.OPS_plus }, weight: { $0.PA.map(Double.init) },
+            counted: { ($0.AB ?? 0) > 0 }, league: { $0.league },
         )
 
         return [
@@ -519,24 +520,6 @@ final class PlayerCompareViewModel: ObservableObject {
             "AVG": avg, "OBP": obp, "SLG": slg, "OPS": ops,
             "OPS+": opsPlus, "TB": tb, "IBB": ibb,
         ]
-    }
-
-    /// Weighted average of a per-season rate by a per-season weight, over
-    /// the seasons that carry both. nil when no qualifying weight exists.
-    /// Used for the adjusted-rate aggregates (OPS+ by PA, ERA+ by IP).
-    private static func paWeightedAverage<S>(
-        _ seasons: [S],
-        value: (S) -> Double?,
-        weight: (S) -> Double?,
-    ) -> Double? {
-        var weighted = 0.0
-        var total = 0.0
-        for s in seasons {
-            guard let v = value(s), let w = weight(s), w > 0 else { continue }
-            weighted += v * w
-            total += w
-        }
-        return total > 0 ? weighted / total : nil
     }
 
     private static func aggregatePitching(_ seasons: [PitcherCareerSeason]) -> [String: Double?] {
@@ -566,9 +549,14 @@ final class PlayerCompareViewModel: ObservableObject {
 
         let era: Double? = ip > 0 ? er * 9 / ip : nil
         let whip: Double? = ip > 0 ? (h + bb) / ip : nil
-        // ERA+ is park/league-adjusted — IP-weighted average of the
-        // seasonal values (only seasons carrying both ERA+ and IP).
-        let eraPlus = paWeightedAverage(seasons, value: { $0.ERA_plus }, weight: { $0.IP })
+        // ERA+ is park/league-adjusted — the server's career rule: weighted by
+        // earned runs (the weighting that equals league ERA over career ERA),
+        // and "—" when a season with innings and earned runs has none.
+        let eraPlus = UnknownRule.plusCareer(
+            seasons, value: { $0.ERA_plus },
+            weight: { UnknownRule.earnedRunWeight(er: $0.ER, era: $0.ERA, ip: $0.IP) },
+            counted: { ($0.IP ?? 0) > 0 && ($0.ER ?? 0) > 0 }, league: { $0.league },
+        )
         // FIP recomputed from career components, constant 3.10. HBP is
         // present on the pitching model, so use the full 3·(BB+HBP) form.
         let fip: Double? = (ip > 0 && hbp != nil)

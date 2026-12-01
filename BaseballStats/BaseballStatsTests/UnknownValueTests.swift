@@ -239,6 +239,35 @@ struct UnknownValueTests {
         #expect(sum([(1930, 150, 6.0, "AL"), (1932, 60, 2.0, "NNL")]) == 6.0)   // a hidden season never counts
     }
 
+    /// Career OPS+ / ERA+ (the Compare screen), the server's rule: weighted over the seasons that have one, "—" when a
+    /// counted season lacks one (before 1898: no park factors), Negro Leagues seasons left out.
+    @Test func plusCareerRule() {
+        typealias S = (v: Double?, w: Double?, counted: Bool, lg: String?)
+        func career(_ rows: [S]) -> Double? {
+            UnknownRule.plusCareer(rows, value: { $0.v }, weight: { $0.w }, counted: { $0.counted }, league: { $0.lg })
+        }
+        #expect(career([(150, 600, true, "AL"), (100, 200, true, "AL")]) == 137.5)
+        #expect(career([(150, 600, true, "NL"), (nil, 500, true, "NL")]) == nil)       // an 1890s season: unknown
+        #expect(career([(150, 600, true, "NL"), (nil, 0, false, "NL")]) == 150)        // not counted (no AB / no ER)
+        #expect(career([(150, 600, true, "AL"), (nil, 300, true, "NNL")]) == 150)      // Negro Leagues: left out
+        #expect(career([(150, 0, true, "AL")]) == nil)                                 // no weight: no figure
+        #expect(career([]) == nil)
+    }
+
+    /// Weighting season ERA+ by earned runs gives league ERA over career ERA (innings weighting does not):
+    /// season A 200 IP, 50 ER, lgERA 4.50 → ERA+ 200; season B 100 IP, 50 ER, lgERA 4.50 → ERA+ 100.
+    /// Career ERA 9·100/300 = 3.00, league 4.50 → 150. Innings weighting would say 166.7.
+    @Test func careerERAPlusIsEarnedRunWeighted() {
+        typealias S = (eraPlus: Double, er: Int, ip: Double)
+        let rows: [S] = [(200, 50, 200), (100, 50, 100)]
+        let v = UnknownRule.plusCareer(rows, value: { $0.eraPlus },
+                                       weight: { UnknownRule.earnedRunWeight(er: $0.er, era: nil, ip: $0.ip) },
+                                       counted: { _ in true }, league: { _ in "AL" })
+        #expect(v == 150)
+        #expect(UnknownRule.earnedRunWeight(er: nil, era: 3.0, ip: 180) == 60)        // old row: ER from ERA × IP / 9
+        #expect(UnknownRule.earnedRunWeight(er: nil, era: nil, ip: 180) == nil)
+    }
+
     // MARK: Today's overlay
 
     /// balldontlie's own /stats lines for two real finals (fetched 2026-10-18):

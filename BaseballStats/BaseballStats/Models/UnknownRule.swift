@@ -159,6 +159,36 @@ enum UnknownRule {
         return (ours && !counted) ? nil : total          // only hidden seasons: no figure (the server agrees)
     }
 
+    /// A career OPS+ or ERA+ from season values, matching the server's career rule (data_service career totals):
+    /// the average over the seasons that have one, each weighted by `weight` (PA for OPS+, earned runs for ERA+),
+    /// and unknown (nil) when a `counted` season has none — before 1898 there are no park factors, and a figure
+    /// covering only part of the career would read as the whole. Negro Leagues seasons carry none and are left out
+    /// (`warHiddenLeagues` is the same NEGRO_CIRCUITS list).
+    static func plusCareer<S>(
+        _ seasons: [S], value: (S) -> Double?, weight: (S) -> Double?,
+        counted: (S) -> Bool, league: (S) -> String?
+    ) -> Double? {
+        var num = 0.0, den = 0.0
+        for s in seasons {
+            guard let v = value(s) else {
+                if counted(s), !warHiddenLeagues.contains(league(s) ?? "") { return nil }
+                continue
+            }
+            guard let w = weight(s), w > 0 else { continue }
+            num += v * w
+            den += w
+        }
+        return den > 0 ? num / den : nil
+    }
+
+    /// A season's earned runs as the career ERA+ weight: the stored ER, else ERA × IP / 9 for old rows whose ER was
+    /// never filled (the server's fallback).
+    static func earnedRunWeight(er: Int?, era: Double?, ip: Double?) -> Double? {
+        if let er { return Double(er) }
+        guard let era, let ip, ip > 0 else { return nil }
+        return era * ip / 9
+    }
+
     /// oWAR / dWAR sums: `warSum` over a part, and nil unless every counted season is our WAR — the stored
     /// Baseball-Reference parts don't add up and aren't shown.
     static func warPartSum<S>(
