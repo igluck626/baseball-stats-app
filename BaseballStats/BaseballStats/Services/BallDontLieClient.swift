@@ -2,8 +2,8 @@
 //  BallDontLieClient.swift
 //  BaseballStats
 //
-//  Direct client for the BallDontLie MLB API — talked to from iOS
-//  without going through our Railway backend. Sole external stats
+//  Client for the BallDontLie MLB API, reached THROUGH our Railway backend's
+//  pass-through (`/bdl/mlb/v1/...`), which adds the key. Sole external stats
 //  data source for the app (the prior MLB Stats API client was
 //  removed for App Store compliance — every scores / box / live /
 //  profile-overlay surface now routes through BDL).
@@ -30,13 +30,12 @@ final class BallDontLieClient: @unchecked Sendable {
 
     private let session: URLSession
     private let decoder: JSONDecoder
-    private let baseURL: String = "https://api.balldontlie.io"
+    /// balldontlie through OUR server (`GET /bdl/mlb/v1/{endpoint}`, backend api/bdl_proxy.py), which adds
+    /// the key: the app carries none. Paths below keep balldontlie's own shape (`/mlb/v1/games`).
+    private let baseURL: String = APIClient.baseURL.absoluteString + "/bdl"
 
-    // GOAT-tier API key. Hardcoded for now — moves to a config /
-    // secrets file in a later cleanup pass. Same key the backend
-    // reads from the BDL_KEY env var, so anyone with the iOS bundle
-    // has the same access the server does.
-    private let apiKey: String = "7cb7d51d-bba5-41eb-9010-7314b5889d4e"
+    // No API key in the app (the pre-release audit, 2026-12-01): it shipped in every copy and was the same
+    // paid key the server uses. Our server adds it (see `baseURL`).
 
     /// Internal rather than private so a test can hand in a session
     /// backed by a stubbed `URLProtocol`. The slate's correctness lives
@@ -460,7 +459,6 @@ final class BallDontLieClient: @unchecked Sendable {
         guard let url = components.url else { throw BallDontLieError.unknown }
 
         var req = URLRequest(url: url)
-        req.setValue(apiKey, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         // Auto-retry on 429 (rate limit) up to 3 attempts, 2s between.
