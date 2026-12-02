@@ -4,8 +4,9 @@
 ⚠️ THE CHECKS THAT MATTER:
   • a query of one-letter words ("A J", "a ") matches nobody — it used to match EVERY player (each costing several
     queries: a timeout and a cheap way to load the server)
-  • results are ranked, best first: a full-name exact match, then names with a word starting with the query, then the
-    latest season played; the old search returned every match in no order ("jo": 1,877 players, 18 s)
+  • results are ranked, best first: a full-name exact match, then names with a word starting with the query, then
+    career WAR plus a boost for a player active this season (Isaac, 2026-12-01); the old search returned every match
+    in no order ("jo": 1,877 players, 18 s)
   • at most SEARCH_LIMIT players, batters and pitchers merged in one order
   • a one-word query isn't an "exact" match for a one-name record ("Smith"); name suffixes are ignored
   • LIKE wildcards in the query are literal; a database error is a 503, not "No players found"
@@ -19,6 +20,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "api"), os.path.join(HERE, "..")]
 os.environ.pop("DATABASE_URL", None)
+os.environ["WAR_VERSION"] = "v2"
 results = []
 
 
@@ -32,11 +34,11 @@ srv = pgserver.get_server(tempfile.mkdtemp(prefix="player_search_"), cleanup_mod
 os.environ["DATABASE_URL"] = srv.get_uri()
 from sqlalchemy import text  # noqa: E402
 from database import connection, crud  # noqa: E402
-from database.models import Base, Player, Pitcher, PlayerSeason, PitcherSeason  # noqa: E402
+from database.models import Base, Player, Pitcher, PlayerSeason, PitcherSeason, WarSeason  # noqa: E402
 import data_service as ds  # noqa: E402
 
 eng = connection._engine
-Base.metadata.create_all(eng, tables=[t.__table__ for t in (Player, Pitcher, PlayerSeason, PitcherSeason)]
+Base.metadata.create_all(eng, tables=[t.__table__ for t in (Player, Pitcher, PlayerSeason, PitcherSeason, WarSeason)]
                          + [Base.metadata.tables[n] for n in ('player_hof',)])
 BATTERS = [(1, "Joe Oldtimer", 1890), (2, "Connor Joe", 2026), (3, "Bojo Middle", 2026), (4, "Ken Griffey", 1999),
            (5, "Smith", 1921), (6, "Will Smith", 2026), (7, "Joe 100%_Sign", 2000)]
@@ -48,8 +50,16 @@ with eng.begin() as c:
     for pid, name, yr in PITCHERS:
         c.execute(text("INSERT INTO pitchers (player_id, name) VALUES (:p, :n)"), {"p": pid, "n": name})
         c.execute(text("INSERT INTO pitcher_seasons (player_id, year, team, \"G\") VALUES (:p, :y, 'NYA', 10)"), {"p": pid, "y": yr})
-    for i in range(100, 180):                       # 80 more "Joe"s, older than everyone above
+    for i in range(100, 180):                       # 80 more "Joe"s, no WAR, no seasons
         c.execute(text("INSERT INTO players (player_id, name) VALUES (:p, :n)"), {"p": i, "n": f"Joe Filler{i}"})
+    # career WAR (v2): the retired star, a decent current player, a current role player; plus a different version
+    for pid, war, role in ((1, 80.0, "hit"), (2, 10.0, "hit"), (20, 3.0, "pit"), (7, 40.0, "hit"), (3, 120.0, "hit"),
+                           (6, 5.0, "hit"), (6, 6.0, "pit"), (5, 30.0, "hit")):
+        c.execute(text("INSERT INTO war_seasons (player_id, year, role, method_version, war, data_tier, params_sha, run_id, computed_at) "
+                       "VALUES (:p, 2000, :r, 'v2', :w, 'final', 'x', 'test', now())"),
+                  {"p": pid, "r": role, "w": war})
+    c.execute(text("INSERT INTO war_seasons (player_id, year, role, method_version, war, data_tier, params_sha, run_id, computed_at) "
+                   "VALUES (2, 2001, 'hit', 'v1', 500, 'final', 'x', 'test', now())"))
 
 
 def names(q):
@@ -62,14 +72,16 @@ for q in ("A J", "a ", "  ", "j r"):
 
 print("ranked, best first")
 jo = names("jo")
-check("a word starting with the query, newest first: Connor Joe (2026), Jose Pitcher (2025), Joe 100%_Sign (2000)",
-      jo[:3] == ["Connor Joe", "Jose Pitcher", "Joe 100%_Sign"], jo[:5])
-check("...before a mid-word match (Bojo) and the long-ago Joe", jo.index("Joe Oldtimer") > 2 and "Bojo Middle" not in jo[:5], jo[:6])
+check("word-start matches by career WAR + 25 if active: Oldtimer 80, Joe 100%_Sign 40, Connor Joe 10+25, Jose Pitcher 3",
+      jo[:4] == ["Joe Oldtimer", "Joe 100%_Sign", "Connor Joe", "Jose Pitcher"], jo[:5])
+check("...a mid-word match (Bojo, 120 WAR) still comes after every word-start match", "Bojo Middle" not in jo[:50] or
+      jo.index("Bojo Middle") > jo.index("Jose Pitcher"), jo)
+check("only the served WAR version counts (Connor Joe's 500 'v1' WAR is ignored)", jo[0] == "Joe Oldtimer", jo[:3])
 check(f"at most {crud.SEARCH_LIMIT} players", len(jo) == crud.SEARCH_LIMIT, len(jo))
 check("batters and pitchers in one list, a two-way record once", names("will smith") == ["Will Smith"], names("will smith"))
 sm = names("smith")
-check("a one-word query isn't an exact match for a one-name record: Will Smith (2026) before 'Smith' (1921)",
-      sm.index("Will Smith") < sm.index("Smith"), sm)
+check("a one-word query isn't an exact match for a one-name record, and a two-way player's WAR is both roles: "
+      "Will Smith (5+6+25 = 36) before 'Smith' (30)", sm.index("Will Smith") < sm.index("Smith"), sm)
 check("name suffixes are ignored: 'Ken Griffey Jr' finds Ken Griffey", names("Ken Griffey Jr") == ["Ken Griffey"])
 check("LIKE wildcards are literal: '100%_' finds only the name that has them", names("100%_") == ["Joe 100%_Sign"], names("100%_"))
 

@@ -1,4 +1,6 @@
 import datetime
+import re
+from typing import Optional
 
 from sqlalchemy import func, or_
 from sqlalchemy import text as _sa_text
@@ -97,15 +99,23 @@ def _search_terms(name: str) -> list[str]:
             for p in name.strip().split() if len(p) > 1 and p.lower() not in suffixes]
 
 
-def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT) -> list[tuple]:
+ACTIVE_BOOST = 25          # career WAR points added for a player who played in the current season
+
+
+def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT, *,
+                      war_version: Optional[str] = None, active_season: Optional[int] = None) -> list[tuple]:
     """[(row, rank_key)] for a name search on one bio table, best first, at most `limit`.
 
     Every word must appear in the name. Ranked IN THE DATABASE, before any per-player work:
       1. the whole name equals the query (a full-name query only),
       2. a word of the name starts with the query's first word ("jo" → "Joe", "Jose", "Johnson"
          before "Bojo"),
-      3. the latest season with games, newest first (so the active Joe ranks over the 1890s one),
-      4. the name.
+      3. career WAR, plus ACTIVE_BOOST for a player who played in `active_season` — people mostly search
+         for the better-known players (Isaac, 2026-12-01): "mike" → Trout, Schmidt, Mussina, Piazza; the boost
+         keeps today's players in sight ("juan" → Soto before Marichal),
+      4. the latest season with games, then the name.
+    `war_version` is the war_seasons version the API serves (war_source.active_version); None = the
+    stored WAR columns.
     The unranked search returned every match in no order — "jo" matched 1,877 players and took 18 s,
     because each one then cost several more queries."""
     terms = _search_terms(name)
@@ -121,16 +131,26 @@ def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT) 
     exact = (func.lower(model.name) == name.strip().lower()) if len(terms) >= 2 else false()
     starts = or_(model.name.ilike(f"{first}%", escape="\\"), model.name.ilike(f"% {first}%", escape="\\"))
     from sqlalchemy import case, literal_column
+    t = model.__tablename__
     # The latest season with games, batting or pitching (a correlated subquery on the bio row).
-    latest_col = literal_column(
-        "(SELECT max(s.year) FROM (SELECT year FROM player_seasons WHERE player_id = {t}.player_id AND \"G\" > 0 "
-        "UNION ALL SELECT year FROM pitcher_seasons WHERE player_id = {t}.player_id AND \"G\" > 0) s)"
-        .format(t=model.__tablename__))
-    rows = (q.add_columns(case((exact, 0), else_=1), case((starts, 0), else_=1), latest_col)
+    latest_sql = ("(SELECT max(s.year) FROM (SELECT year FROM player_seasons WHERE player_id = {t}.player_id AND \"G\" > 0 "
+                  "UNION ALL SELECT year FROM pitcher_seasons WHERE player_id = {t}.player_id AND \"G\" > 0) s)").format(t=t)
+    # Career WAR, both roles: the served war_seasons version, else the stored columns.
+    if war_version and re.fullmatch(r"[A-Za-z0-9_.-]+", war_version):
+        war_sql = ("(SELECT coalesce(sum(war), 0) FROM war_seasons WHERE player_id = {t}.player_id "
+                   "AND method_version = '{v}')").format(t=t, v=war_version)
+    else:
+        war_sql = ("((SELECT coalesce(sum(\"WAR\"), 0) FROM player_seasons WHERE player_id = {t}.player_id) + "
+                   "(SELECT coalesce(sum(\"WAR\"), 0) FROM pitcher_seasons WHERE player_id = {t}.player_id))").format(t=t)
+    boost = (" + CASE WHEN {l} >= {a} THEN {b} ELSE 0 END".format(l=latest_sql, a=int(active_season), b=ACTIVE_BOOST)
+             if active_season else "")
+    latest_col = literal_column(latest_sql)
+    score_col = literal_column("(" + war_sql + boost + ")")
+    rows = (q.add_columns(case((exact, 0), else_=1), case((starts, 0), else_=1), score_col, latest_col)
              .order_by(case((exact, 0), else_=1), case((starts, 0), else_=1),
-                       latest_col.desc().nulls_last(), model.name)
+                       score_col.desc().nulls_last(), latest_col.desc().nulls_last(), model.name)
              .limit(limit).all())
-    return [(r[0], (r[1], r[2], -(r[3] or 0), r[0].name or "")) for r in rows]
+    return [(r[0], (r[1], r[2], -float(r[3] or 0), -(r[4] or 0), r[0].name or "")) for r in rows]
 
 
 def search_players_by_name(db: Session, name: str) -> list[Player]:

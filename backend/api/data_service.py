@@ -703,8 +703,10 @@ def search_player(name: str) -> list[dict]:
     # A database error is NOT "no players": it used to be swallowed into [] and read as a 404
     # "No players found". It now propagates (the endpoint answers 503).
     with connection.get_session() as db:
-        ranked_bat = crud.search_bio_ranked(db, _PlayerModel, name)
-        ranked_pit = crud.search_bio_ranked(db, _PitcherModel, name)
+        import war_source
+        rank_by = dict(war_version=war_source.active_version(), active_season=display_season())
+        ranked_bat = crud.search_bio_ranked(db, _PlayerModel, name, **rank_by)
+        ranked_pit = crud.search_bio_ranked(db, _PitcherModel, name, **rank_by)
         batter_rows  = {r.player_id: r for r, _ in ranked_bat}
         pitcher_rows = {r.player_id: r for r, _ in ranked_pit}
         # Best rank either side has for a player, then the best SEARCH_LIMIT players in that
