@@ -544,7 +544,9 @@ def _update_standings(current_year: int) -> tuple[int, int]:
         )
     except Exception as exc:
         log.error(f"standings fetch failed: {exc}", exc_info=True)
-        return 0, 0
+        # Raised, not (0, 0): that read as "nothing to update, nothing failed". The nightly
+        # catches it as a problem and goes on with the game logs.
+        raise
 
     rows_by_division: dict[tuple[str, str], list[dict]] = {}
     failed_lookups: list[str] = []
@@ -728,7 +730,7 @@ def _update_gamelogs(current_year: int) -> dict:
         pitchers_processed  — set to pit_rows likewise
         batter_games_saved  — total batting rows upserted
         pitcher_games_saved — total pitching rows upserted
-        batters_failed      — always 0 under the new path (errors raise)
+        batters_failed      — dates whose fetch/save failed (also `dates_failed`, `failed_dates`)
         pitchers_failed     — same
     """
     # BDL indexes games by UTC start time, NOT by MLB's local-calendar
@@ -750,6 +752,7 @@ def _update_gamelogs(current_year: int) -> dict:
     games    = 0
     skipped  = 0
     per_date_results: list[dict] = []
+    failed_dates: list[str] = []
     for date_str in target_dates:
         log.info(f"  BDL gamelogs: fetching for {date_str}")
         try:
@@ -765,6 +768,8 @@ def _update_gamelogs(current_year: int) -> dict:
                 "skipped_unmapped_players": 0,
             }
         per_date_results.append({"date": date_str, **r})
+        if r.get("status") == "error":
+            failed_dates.append(date_str)
         bat_rows += int(r.get("bat_rows") or 0)
         pit_rows += int(r.get("pit_rows") or 0)
         games    += int(r.get("games")    or 0)
@@ -797,8 +802,13 @@ def _update_gamelogs(current_year: int) -> dict:
         "pitchers_processed":  pit_rows,
         "batter_games_saved":  bat_rows,
         "pitcher_games_saved": pit_rows,
-        "batters_failed":      0,
+        # Dates whose fetch or save failed. These were hard-coded 0 — a night that lost every date
+        # still reported no failures. The two per-side keys stay (older readers) and carry the
+        # date count; `failed_dates` names them, newest last.
+        "batters_failed":      len(failed_dates),
         "pitchers_failed":     0,
+        "dates_failed":        len(failed_dates),
+        "failed_dates":        failed_dates,
         "bdl_games_fetched":   games,
         "bdl_skipped_games":   skipped,
     }

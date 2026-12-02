@@ -450,7 +450,8 @@ _nightly_state: dict = {
     "standings_failed":         0,
     "gamelog_batters_updated":  0,      # batters whose gamelog fetch+save succeeded
     "gamelog_pitchers_updated": 0,
-    "gamelog_failed":           0,      # combined batter + pitcher failures
+    "gamelog_failed":           0,      # game-log dates whose fetch or save failed
+    "problems":                 [],     # what the last run survived (and, with "error", what made it incomplete)
     "error":                    None,
     "last_run":                 None,   # ISO-8601 UTC timestamp of last completed run
     "last_started":             None,   # ISO-8601 UTC timestamp of when current run began
@@ -483,6 +484,26 @@ _catchup_lock = threading.Lock()
 # <2min. 30min is generous enough for transient slowness without
 # letting a SIGKILL'd worker block subsequent runs.
 _CATCHUP_STALE_AFTER = datetime.timedelta(minutes=30)
+# ⚠️ THE NIGHTLY AND THE CATCH-UP NEVER RUN AT ONCE. Both write the same season rows and game logs (and
+# each one starts WAR / OPS+ when it ends), so an overlap could interleave their writes and kick off two
+# recomputes on half-written data. The claim of either run happens under this lock: the catch-up
+# steps aside while a nightly runs (it's the optional one), and the nightly waits out a running
+# catch-up (it's the one a day can't skip). Pre-release audit, 2026-12-01.
+_update_jobs_lock = threading.Lock()
+_NIGHTLY_WAITS_FOR_CATCHUP = datetime.timedelta(minutes=35)
+
+
+def _catchup_running_fresh() -> bool:
+    """A catch-up is running and isn't a stale flag from a killed worker."""
+    with _catchup_lock:
+        if not _catchup_state["running"]:
+            return False
+        last_iso = _catchup_state.get("last_started")
+    try:
+        last_dt = datetime.datetime.fromisoformat((last_iso or "").replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return datetime.datetime.now(datetime.timezone.utc) - last_dt <= _CATCHUP_STALE_AFTER
 
 
 # Nightly provisional WAR (backend/war/provisional.py): the current season's war_seasons rows, recomputed after the
@@ -688,6 +709,11 @@ def _nightly_phase(
               .all()
         )
         bdl_id_map: dict[int, int | None] = {r.player_id: r.bdl_id    for r in bio_rows}
+        # ⚠️ A balldontlie id on two of our players is written to NEITHER (it once put one man's season
+        # on another). The script's nightly filtered this; this server copy — the one that actually
+        # runs — didn't (pre-release audit, 2026-12-01).
+        bdl_id_map = data_service._without_shared_bdl_ids(
+            bdl_id_map, data_service._shared_bdl_ids(db), phase_name)
         debut_map:  dict[int, int | None] = {r.player_id: r.mlb_debut for r in bio_rows}
 
     # Bulk BDL fetch — same call shape as the cron-mode nightly's
@@ -723,6 +749,13 @@ def _nightly_phase(
         except Exception:
             with _nightly_lock:
                 _nightly_state["failed"] += 1
+                n_failed = _nightly_state["failed"]
+            # Logged, not just counted: a save failing for EVERY player showed only as a number.
+            # The first few carry the traceback; the rest one line each.
+            if n_failed <= 3:
+                log.exception("[nightly] %s: player %s failed", phase_name, player_id)
+            else:
+                log.warning("[nightly] %s: player %s failed (%d so far)", phase_name, player_id, n_failed)
         # No per-player BDL sleep — the batch fetch already paced
         # the HTTP. MLB Stats API fallback (only for unmapped rows)
         # is rare and doesn't enforce a strict rate limit.
@@ -734,6 +767,16 @@ def _run_nightly_update() -> None:
     tid = threading.get_ident()
     log.info(f"[nightly] thread entry pid={pid} tid={tid}")
 
+    # A catch-up claimed before this nightly finishes first (see _update_jobs_lock); none can start now.
+    waited = 0.0
+    while _catchup_running_fresh() and waited < _NIGHTLY_WAITS_FOR_CATCHUP.total_seconds():
+        if waited == 0:
+            log.info("[nightly] a catch-up is running; waiting for it to finish")
+        time.sleep(10)
+        waited += 10
+    if waited:
+        log.info("[nightly] waited %ds for the catch-up", int(waited))
+
     with _nightly_lock:
         _nightly_state.update(
             running=True, phase=None, updated=0, skipped=0,
@@ -741,8 +784,21 @@ def _run_nightly_update() -> None:
             standings_updated=0, standings_failed=0,
             gamelog_batters_updated=0, gamelog_pitchers_updated=0,
             gamelog_failed=0,
-            error=None,
+            error=None, problems=[],
         )
+
+    # Problems the run survives, reported on the status page; `incomplete` ones also mark the run
+    # as failed so WAR / OPS+ don't recompute on short data (they run only on a clean nightly).
+    problems: list[str] = []
+    incomplete: list[str] = []
+
+    def _too_many_failed(label: str) -> None:
+        with _nightly_lock:
+            failed, total = _nightly_state["failed"], _nightly_state["total"]
+        if failed and failed > max(25, 0.05 * total):
+            incomplete.append(f"{label}: {failed} of {total} players failed")
+        elif failed:
+            problems.append(f"{label}: {failed} of {total} players failed")
 
     try:
         current_year = data_service._current_year()
@@ -756,6 +812,7 @@ def _run_nightly_update() -> None:
             Player,
             current_year,
         )
+        _too_many_failed("batters")
         log.info(
             f"[nightly] batters phase done: "
             f"updated={_nightly_state['updated']} "
@@ -774,6 +831,7 @@ def _run_nightly_update() -> None:
             Pitcher,
             current_year,
         )
+        _too_many_failed("pitchers")
         log.info(
             f"[nightly] pitchers phase done: "
             f"updated={_nightly_state['updated']} "
@@ -785,7 +843,11 @@ def _run_nightly_update() -> None:
         with _nightly_lock:
             _nightly_state["phase"] = "standings"
         log.info("[nightly] starting standings phase")
-        s_updated, s_failed = nightly_update._update_standings(current_year)
+        try:
+            s_updated, s_failed = nightly_update._update_standings(current_year)
+        except Exception as exc:          # the fetch failed: a problem, not "0 updated, 0 failed"
+            s_updated, s_failed = 0, None
+            problems.append(f"standings fetch failed: {type(exc).__name__}")
         with _nightly_lock:
             _nightly_state["standings_updated"] = s_updated
             _nightly_state["standings_failed"]  = s_failed
@@ -798,9 +860,15 @@ def _run_nightly_update() -> None:
         with _nightly_lock:
             _nightly_state["gamelog_batters_updated"]  = gl["batters_processed"]
             _nightly_state["gamelog_pitchers_updated"] = gl["pitchers_processed"]
-            _nightly_state["gamelog_failed"] = (
-                gl["batters_failed"] + gl["pitchers_failed"]
-            )
+            _nightly_state["gamelog_failed"] = gl.get("dates_failed", 0)
+        # A recent date that failed leaves this season's game logs short — WAR and OPS+ must not
+        # recompute on them (they run only when the nightly has no error). An older date of the
+        # 30-day re-read is reported but doesn't block them.
+        recent = {(datetime.date.today() - datetime.timedelta(days=n)).isoformat() for n in range(3)}
+        if set(gl.get("failed_dates") or []) & recent:
+            incomplete.append(f"game logs failed for {sorted(set(gl['failed_dates']) & recent)}")
+        elif gl.get("failed_dates"):
+            problems.append(f"game logs failed for older dates {gl['failed_dates']}")
         log.info(
             f"[nightly] gamelogs phase done: "
             f"batters_processed={gl['batters_processed']} "
@@ -953,15 +1021,23 @@ def _run_nightly_update() -> None:
         # player's missing rows are saved (catch_up_player_gamelogs). Non-fatal.
         log.info("[nightly] starting catch-up phase")
         try:
-            cu = data_service.catch_up_player_gamelogs(cs.get("mapped_ids") or [], current_year)
+            # Tonight's newly mapped players AND anyone still pending from a failed night: the list
+            # lives on the persistent volume, so a failure (or a redeploy mid-run) is retried.
+            cu = data_service.run_catch_up_with_pending(
+                cs.get("mapped_ids") or [], current_year,
+                os.environ.get("CATCHUP_PENDING", "/data/catchup/pending.json"))
             log.info(
-                "[nightly] catch-up phase: %d newly mapped, %d lines, %d games filled, "
-                "%d bat_rows, %d pit_rows, %d pre-cutover games skipped",
+                "[nightly] catch-up phase: %d players (new + pending), %d lines, %d games filled, "
+                "%d bat_rows, %d pit_rows, %d pre-cutover games skipped, %d failed, %d still pending",
                 cu.get("players", 0), cu.get("lines", 0), cu.get("games_filled", 0),
                 cu.get("bat_rows", 0), cu.get("pit_rows", 0), cu.get("skipped_pre_cutover", 0),
+                len(cu.get("failed", [])), cu.get("pending_after", 0),
             )
+            if cu.get("failed"):
+                problems.append(f"catch-up failed for {len(cu['failed'])} player(s); retried next night")
         except Exception as exc:
             log.error(f"[nightly] catch-up phase FAILED (non-fatal): {exc}")
+            problems.append(f"catch-up phase failed: {type(exc).__name__}")
 
         # A player mapped tonight may already have postseason lines, stored with
         # player_id NULL; attribute them now, in any month. Non-fatal.
@@ -1111,6 +1187,12 @@ def _run_nightly_update() -> None:
         # balldontlie made to an older game reaches the records. Off-path.
         threading.Thread(target=_records_full_rewalk, name="game-records-nightly",
                          daemon=True).start()
+        with _nightly_lock:
+            _nightly_state["problems"] = problems + incomplete
+            if incomplete:
+                _nightly_state["error"] = "incomplete: " + "; ".join(incomplete)
+        if problems or incomplete:
+            log.error("[nightly] finished with problems: %s", problems + incomplete)
     except Exception as exc:
         # Log the full traceback so silent thread crashes are visible in
         # Railway's log stream. The previous handler stored only str(exc),
@@ -20966,7 +21048,7 @@ def start_nightly_update():
     # POSTs can't both pass the running check and spawn duplicate
     # threads. Previously the lock was released between the check and
     # the t.start(), creating a TOCTOU window.
-    with _nightly_lock:
+    with _update_jobs_lock, _nightly_lock:
         if _nightly_state["running"]:
             stale, last_started = _is_stale_running()
             if stale:
@@ -21162,6 +21244,18 @@ def start_catchup_update():
     if not connection.db_available():
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
 
+    # The catch-up steps aside while a nightly runs (see _update_jobs_lock): the nightly re-reads the
+    # same games anyway. Not an error, so the cron doesn't report a failure.
+    with _update_jobs_lock:
+        with _nightly_lock:
+            nightly_busy = _nightly_state["running"] and not _is_stale_running()[0]
+        if nightly_busy:
+            log.info("[catchup] POST skipped — the nightly is running")
+            return {"status": "skipped_nightly_running", "detail": "The nightly update is running; it covers the same games"}
+        return _claim_catchup()
+
+
+def _claim_catchup():
     with _catchup_lock:
         if _catchup_state["running"]:
             # Stale check — analogous to the nightly's _is_stale_running.

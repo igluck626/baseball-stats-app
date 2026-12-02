@@ -1850,6 +1850,7 @@ _BDL_HTTP_TIMEOUT = 30
 # ---------------------------------------------------------------------------
 
 _BDL_API_BASE = "https://api.balldontlie.io/mlb/v1"
+_BDL_RETRY_WAITS = (2.0, 6.0)           # seconds before the 2nd and 3rd tries (_bdl_get_json)
 # Bare rate-limit floor BDL enforces (5 req/sec on the GOAT tier).
 # Sleeping slightly over 1/5s between requests stays comfortably under
 # the bucket and dodges the burst-counter 429s we hit during testing.
@@ -1945,8 +1946,33 @@ def _bdl_get_json(path: str, params: Optional[dict] = None) -> dict:
         "User-Agent":    "baseball-stats-app/1.0",
         "Accept":        "application/json",
     })
-    with urllib.request.urlopen(req, timeout=_BDL_HTTP_TIMEOUT) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    # ⚠️ RETRIED, A LITTLE. The key is shared (the app's requests and every nightly phase use it),
+    # so a burst gets 429s; and a 5xx or a dropped connection is usually gone a moment later. Each
+    # used to fail its whole caller on the first try — a night's game logs for a date, a player's
+    # season line — and most callers turned that into "nothing there". Up to _BDL_RETRY_WAITS
+    # pauses, honouring Retry-After; any other 4xx is an answer and is raised at once.
+    last_exc: Optional[Exception] = None
+    for attempt in range(len(_BDL_RETRY_WAITS) + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=_BDL_HTTP_TIMEOUT) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 and exc.code < 500:
+                raise
+            last_exc = exc
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last_exc = exc
+            retry_after = None
+        if attempt == len(_BDL_RETRY_WAITS):
+            break
+        try:
+            wait = min(float(retry_after), 30.0) if retry_after else _BDL_RETRY_WAITS[attempt]
+        except ValueError:
+            wait = _BDL_RETRY_WAITS[attempt]
+        log.warning("balldontlie %s: %s — retrying in %.0fs", path, last_exc, wait)
+        time.sleep(wait)
+    raise last_exc
 
 
 def get_bdl_id_for_player(db, player_id: int, *, is_pitcher: bool) -> Optional[int]:
@@ -4784,7 +4810,10 @@ def fetch_bdl_games_for_date(date_str: str,
             "fetch_bdl_games_for_date(%s): /games request failed: %s",
             date_str, exc,
         )
-        return []
+        # Raised, not []: an empty list read as "0 games that day" — the date's status came out
+        # "ok" and the failure vanished from every summary (the pre-release audit, 2026-12-01).
+        # The nightly's per-date loop and the backfill script both catch it per date.
+        raise
     all_games = data.get("data") or []
     regular_season = [
         g for g in all_games if g.get("season_type") == "regular"
@@ -6051,63 +6080,130 @@ def catch_up_player_gamelogs(pairs: list[tuple[int, int]], season: int) -> dict:
     for the nightly log."""
     from database.models import BattingGameLog, PitchingGameLog
     out = {"players": len(pairs), "lines": 0, "games_filled": 0, "bat_rows": 0, "pit_rows": 0,
-           "skipped_pre_cutover": 0}
+           "skipped_pre_cutover": 0, "done": [], "failed": []}
     if not pairs or not connection.db_available():
         return out
     with connection.get_session() as db:
         full = _gamelog_bdl_map(db)
     for bdl_id, mlbam in pairs:
-        ids = sorted({b for b, m in full.items() if m == mlbam} | {int(bdl_id)})
-        lines: list[dict] = []
-        cursor = None
-        while True:
-            params: dict = {"player_ids[]": ids, "seasons[]": [season], "per_page": 100}
-            if cursor is not None:
-                params["cursor"] = cursor
-            page = _bdl_get_json("stats", params)
-            lines.extend(ln for ln in (page.get("data") or [])
-                         if (ln.get("player") or {}).get("id") in ids)
-            cursor = (page.get("meta") or {}).get("next_cursor")
-            if cursor is None:
-                break
-        out["lines"] += len(lines)
+        # ⚠️ ONE PLAYER'S FAILURE IS HIS ALONE. An unguarded request used to end the whole function —
+        # every player after him too — and nobody was passed in again the next night (he was mapped by
+        # then), so those games were never fetched. Failures are returned (`failed`) for the nightly's
+        # pending list, which retries them (see `catchup_pending_*`).
+        try:
+            _catch_up_one(bdl_id, mlbam, full, season, out)
+            out["done"].append((int(bdl_id), int(mlbam)))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("catch_up_player_gamelogs: bdl %s -> %s failed: %s", bdl_id, mlbam, exc)
+            out["failed"].append((int(bdl_id), int(mlbam)))
+    return out
+
+
+def _catch_up_one(bdl_id: int, mlbam: int, full: dict, season: int, out: dict) -> None:
+    """One player's catch-up (catch_up_player_gamelogs); raises on a failed request."""
+    from database.models import BattingGameLog, PitchingGameLog
+    ids = sorted({b for b, m in full.items() if m == mlbam} | {int(bdl_id)})
+    lines: list[dict] = []
+    cursor = None
+    while True:
+        params: dict = {"player_ids[]": ids, "seasons[]": [season], "per_page": 100}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = _bdl_get_json("stats", params)
+        lines.extend(ln for ln in (page.get("data") or [])
+                     if (ln.get("player") or {}).get("id") in ids)
+        cursor = (page.get("meta") or {}).get("next_cursor")
+        if cursor is None:
+            break
+    out["lines"] += len(lines)
+    with connection.get_session() as db:
+        held = {m.__tablename__: {str(r[0]) for r in db.query(m.game_id).filter(
+                    m.player_id == mlbam, m.season == season).all()}
+                for m in (BattingGameLog, PitchingGameLog)}
+    legacy = any(len(g) == 6 and g.isdigit() for t in held.values() for g in t)
+    # A game is worth a fetch when we hold no row of this player's for it, or
+    # the line has a pitching line and we hold no pitching row.
+    pitched = {int(ln["game_id"]) for ln in lines if ln.get("ip") is not None and ln.get("game_id") is not None}
+    game_ids = sorted({int(ln["game_id"]) for ln in lines if ln.get("game_id") is not None})
+    missing = [g for g in game_ids
+               if (str(g) not in held["batting_gamelogs"] and str(g) not in held["pitching_gamelogs"])
+               or (g in pitched and str(g) not in held["pitching_gamelogs"])]
+    for gid in missing:
+        game = _bdl_get_json(f"games/{gid}", {})
+        game = game.get("data", game)
+        if game.get("season_type") != "regular" or game.get("status") != "STATUS_FINAL":
+            continue
+        ctx = _bdl_game_ctx(game)
+        if legacy and ctx.get("game_date") and _before_bdl_cutover(ctx["game_date"]):
+            out["skipped_pre_cutover"] += 1
+            continue
+        bat, pit = fetch_bdl_game_stats(gid, {i: mlbam for i in ids}, ctx)
+        bat_rows = [r for r in bat.get(mlbam, []) if r["game_id"] not in held["batting_gamelogs"]]
+        pit_rows = [r for r in pit.get(mlbam, []) if r["game_id"] not in held["pitching_gamelogs"]]
+        if not (bat_rows or pit_rows):
+            continue
+        out["games_filled"] += 1
         with connection.get_session() as db:
-            held = {m.__tablename__: {str(r[0]) for r in db.query(m.game_id).filter(
-                        m.player_id == mlbam, m.season == season).all()}
-                    for m in (BattingGameLog, PitchingGameLog)}
-        legacy = any(len(g) == 6 and g.isdigit() for t in held.values() for g in t)
-        # A game is worth a fetch when we hold no row of this player's for it, or
-        # the line has a pitching line and we hold no pitching row.
-        pitched = {int(ln["game_id"]) for ln in lines if ln.get("ip") is not None and ln.get("game_id") is not None}
-        game_ids = sorted({int(ln["game_id"]) for ln in lines if ln.get("game_id") is not None})
-        missing = [g for g in game_ids
-                   if (str(g) not in held["batting_gamelogs"] and str(g) not in held["pitching_gamelogs"])
-                   or (g in pitched and str(g) not in held["pitching_gamelogs"])]
-        for gid in missing:
-            game = _bdl_get_json(f"games/{gid}", {})
-            game = game.get("data", game)
-            if game.get("season_type") != "regular" or game.get("status") != "STATUS_FINAL":
-                continue
-            ctx = _bdl_game_ctx(game)
-            if legacy and ctx.get("game_date") and _before_bdl_cutover(ctx["game_date"]):
-                out["skipped_pre_cutover"] += 1
-                continue
-            bat, pit = fetch_bdl_game_stats(gid, {i: mlbam for i in ids}, ctx)
-            bat_rows = [r for r in bat.get(mlbam, []) if r["game_id"] not in held["batting_gamelogs"]]
-            pit_rows = [r for r in pit.get(mlbam, []) if r["game_id"] not in held["pitching_gamelogs"]]
-            if not (bat_rows or pit_rows):
-                continue
-            out["games_filled"] += 1
-            with connection.get_session() as db:
-                if bat_rows:
-                    crud.save_batting_gamelogs(db, mlbam, bat_rows)
-                if pit_rows:
-                    crud.save_pitching_gamelogs(db, mlbam, pit_rows)
-            out["bat_rows"] += len(bat_rows)
-            out["pit_rows"] += len(pit_rows)
-            time.sleep(_BDL_RATE_LIMIT_SLEEP)
-        log.info("catch_up_player_gamelogs: bdl %s -> %s: %d lines, %d games checked",
-                 ids, mlbam, len(lines), len(missing))
+            if bat_rows:
+                crud.save_batting_gamelogs(db, mlbam, bat_rows)
+            if pit_rows:
+                crud.save_pitching_gamelogs(db, mlbam, pit_rows)
+        out["bat_rows"] += len(bat_rows)
+        out["pit_rows"] += len(pit_rows)
+        time.sleep(_BDL_RATE_LIMIT_SLEEP)
+    log.info("catch_up_player_gamelogs: bdl %s -> %s: %d lines, %d games checked",
+             ids, mlbam, len(lines), len(missing))
+
+
+# The players still owed a catch-up, kept on the server's persistent volume: written BEFORE a night's
+# catch-up runs (so a redeploy mid-run loses nobody) and trimmed to the failures after. A player is
+# dropped after CATCHUP_MAX_TRIES nights, loudly.
+CATCHUP_MAX_TRIES = 14
+
+
+def catchup_pending_load(path: str) -> dict:
+    """{"bdl:mlbam": tries} from `path`; {} when it doesn't exist or can't be read."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return {k: int(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def catchup_pending_save(path: str, pending: dict) -> bool:
+    """Write the pending list atomically; False (logged) when the volume isn't writable."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(pending, f, sort_keys=True)
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        log.warning("catch-up pending list %s not writable: %s", path, exc)
+        return False
+
+
+def run_catch_up_with_pending(new_pairs: list, season: int, path: str) -> dict:
+    """Tonight's newly mapped players plus everyone still pending, caught up; the pending list
+    keeps only the failures (each with one more try counted)."""
+    pending = catchup_pending_load(path)
+    for b, m in new_pairs:
+        pending.setdefault(f"{int(b)}:{int(m)}", 0)
+    catchup_pending_save(path, pending)                     # before the run: a crash loses nobody
+    pairs = [tuple(int(x) for x in k.split(":")) for k in sorted(pending)]
+    out = catch_up_player_gamelogs(pairs, season)
+    left: dict = {}
+    for b, m in out.get("failed", []):
+        k = f"{b}:{m}"
+        tries = pending.get(k, 0) + 1
+        if tries >= CATCHUP_MAX_TRIES:
+            log.error("catch-up: giving up on bdl %s -> %s after %d nights", b, m, tries)
+            continue
+        left[k] = tries
+    catchup_pending_save(path, left)
+    out["pending_after"] = len(left)
     return out
 
 
@@ -6133,8 +6229,11 @@ def backfill_bdl_gamelogs(
     total_pit   = 0
     cur = start
     while cur <= end:
-        result = save_bdl_gamelogs_for_date(
-            cur.isoformat(), allow_pre_cutover=allow_pre_cutover)
+        try:
+            result = save_bdl_gamelogs_for_date(
+                cur.isoformat(), allow_pre_cutover=allow_pre_cutover)
+        except Exception as exc:                     # one failed date is reported, the rest still run
+            result = {"status": "error", "date": cur.isoformat(), "error": f"{type(exc).__name__}: {exc}"}
         per_day.append(result)
         total_games += int(result.get("games") or 0)
         total_bat   += int(result.get("bat_rows") or 0)

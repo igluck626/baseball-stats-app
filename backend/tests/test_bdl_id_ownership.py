@@ -131,6 +131,8 @@ check("the name-only stamper that started this is gone", not hasattr(ds, "_stamp
 main_src = open(os.path.join(HERE, "..", "api", "main.py")).read()
 seg = main_src[main_src.index("def admin_set_bdl_id"):main_src.index("def admin_set_player_active")]
 check("/admin/set-bdl-id refuses an id another player holds", "_bdl_id_owners(" in seg and "409" in seg)
+seg = main_src[main_src.index("def _nightly_phase"):main_src.index("def _run_nightly_update")]
+check("the server's nightly (the copy that runs) filters shared ids too", "_without_shared_bdl_ids(" in seg)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
