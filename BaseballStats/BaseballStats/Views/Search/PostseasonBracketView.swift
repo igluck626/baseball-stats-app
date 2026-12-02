@@ -91,10 +91,12 @@ final class PostseasonBracketViewModel: ObservableObject {
         bracketState = .loading
         do {
             let response = try await api.getPostseason(year: selectedYear)
+            guard !Task.isCancelled else { return }     // replaced by a newer load (see LeaderboardsViewModel.load)
             bracketState = .loaded(
                 resolvePostseasonBracket(year: response.year, series: response.series)
             )
         } catch {
+            guard !Task.isCancelled else { return }
             bracketState = .failed(error.localizedDescription)
         }
     }

@@ -126,13 +126,19 @@ final class StandingsViewModel: ObservableObject {
     ///   spinner flash and a table that empties on one dropped request — both
     ///   worse than the staleness the refresh exists to fix.
     func loadStandings(quiet: Bool = false) async {
+        // ⚠️ AN ANSWER FOR ANOTHER YEAR IS DROPPED. A quick year change — or a 90-second quiet tick
+        // started under the old year — used to land last and put the old year's table under the new
+        // year's label (pre-release audit, 2026-12-01). The load for the year now picked finishes
+        // the job, spinner included.
+        let year = selectedYear
         if !quiet {
             isLoading = true
             error = nil
         }
         do {
-            let response = try await api.getStandings(year: selectedYear)
-            if selectedYear == Self.currentYear {
+            let response = try await api.getStandings(year: year)
+            guard year == selectedYear else { return }
+            if year == Self.currentYear {
                 currentYearGamesPlayed = (response?.standings ?? [])
                     .contains { ($0.W ?? 0) + ($0.L ?? 0) > 0 }
             }
@@ -140,6 +146,7 @@ final class StandingsViewModel: ObservableObject {
             lastUpdated = response?.last_updated
             recentForm  = response?.recent_form
         } catch {
+            guard year == selectedYear else { return }
             // A quiet tick keeps what is on screen; only a load the user asked
             // for is allowed to replace the table with an error.
             if !quiet {
@@ -215,6 +222,8 @@ final class StandingsViewModel: ObservableObject {
                 games.append(g.toGame())
             }
         }
+        // The year can change during those fetches; a past year gets no overlay (cleared by its own load).
+        guard selectedYear == Self.currentYear else { return }
 
         // ⚠️ `.counted` REPLACES `.unanchored`, AND THE OLD COMMENT HERE WAS
         // WRONG ABOUT WHY THAT WAS SAFE. It argued the cutoff was trustworthy

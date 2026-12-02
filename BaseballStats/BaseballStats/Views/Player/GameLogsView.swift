@@ -89,14 +89,26 @@ final class GameLogsViewModel: ObservableObject {
         self.selectedSeason = min(max(initialSeason ?? hi, lo), hi)
     }
 
+    /// Bumped by every load; only the newest one may publish.
+    private var loadGeneration = 0
+
     func load() async {
+        // ⚠️ ONLY THE NEWEST LOAD LANDS. Each season change starts its own load, uncancelled; a slow
+        // 2019 answering after a quick switch to 2015 used to put 2019's games under a "2015" picker
+        // (pre-release audit, 2026-12-01). An older answer — or its error — is dropped.
+        loadGeneration += 1
+        let generation = loadGeneration
+        let season = selectedSeason
         isLoading = true
         error = nil
         do {
-            gameLogResponse = isPitcher
-                ? try await api.getPitchingGameLogs(playerId: playerId, season: selectedSeason)
-                : try await api.getBattingGameLogs(playerId: playerId, season: selectedSeason)
+            let response = isPitcher
+                ? try await api.getPitchingGameLogs(playerId: playerId, season: season)
+                : try await api.getBattingGameLogs(playerId: playerId, season: season)
+            guard generation == loadGeneration else { return }
+            gameLogResponse = response
         } catch {
+            guard generation == loadGeneration else { return }
             self.error = error.localizedDescription
             gameLogResponse = nil
         }

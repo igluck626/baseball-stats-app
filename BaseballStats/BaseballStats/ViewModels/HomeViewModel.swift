@@ -190,7 +190,34 @@ final class HomeViewModel: ObservableObject {
     ///   "this team has no games", and assigning that would wipe the card on a
     ///   single dropped request. Set by `periodicRefresh`; never by a user
     ///   action, where an empty result IS the answer.
+    /// The team this page is showing. Set by `load`; see `showTeam`.
+    private(set) var shownTeamId: Int?
+
+    /// ⚠️ A FAVOURITE-TEAM SWITCH STARTS FROM EMPTY. The page used to keep the old team's leaders,
+    /// roster, history and news on screen for the seconds the six loaders took — and when a standings
+    /// call failed, the new team's hero card kept the OLD team's record and streak for good
+    /// (pre-release audit, 2026-12-01). The same team reloading keeps what it has, so a failed
+    /// refresh still leaves the last good numbers up.
+    private func showTeam(_ bdlTeamId: Int) {
+        guard shownTeamId != bdlTeamId else { return }
+        if shownTeamId != nil {
+            lastGame = nil; nextGame = nil; recentAndUpcoming = []; seasonResult = nil
+            teamRecord = nil; teamStanding = nil
+            teamStreakCode = nil; teamLastTenW = nil; teamLastTenL = nil
+            teamLeaders = nil; roster = []; injuredPlayers = []; injuredPlayersResolved = [:]
+            teamHistory = []; teamPostseason = []; teamAwards = []; news = []
+            endedLocally = []
+        }
+        shownTeamId = bdlTeamId
+    }
+
+    /// A load for `bdlTeamId` may still publish: the page hasn't moved to another team since it began.
+    private func isShowing(_ bdlTeamId: Int) -> Bool {
+        shownTeamId == nil || shownTeamId == bdlTeamId
+    }
+
     func load(bdlTeamId: Int, bypassCache: Bool = false, quiet: Bool = false) async {
+        showTeam(bdlTeamId)
         if !quiet {
             isLoading = true
             error = nil
@@ -237,6 +264,7 @@ final class HomeViewModel: ObservableObject {
             result = last.seasonResult
             opener = Self.firstRegularGame(seasonGames) ?? last.nextSeasonFirstGame
         }
+        guard isShowing(bdlTeamId) else { return }      // switched team mid-load: the new load owns the page
         let sorted = fetched.sorted {
             ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture)
         }
@@ -268,7 +296,9 @@ final class HomeViewModel: ObservableObject {
         // rollover must not carry yesterday's endings across.
         self.endedLocally.formIntersection(Set(self.recentAndUpcoming.map(\.gamePk)))
 
-        if let standings = await standingsTask {
+        let standingsResult = await standingsTask
+        guard isShowing(bdlTeamId) else { return }
+        if let standings = standingsResult {
             self.teamRecords   = Self.recordsByBDLTeamId(standings)
             self.teamStandings = Self.standingsByBDLTeamId(standings)
             self.teamRecord    = self.teamRecords[bdlTeamId]
@@ -289,7 +319,9 @@ final class HomeViewModel: ObservableObject {
         var standingsRows: [TeamStanding] = []
         if let lahmanCode = favLahmanCode {
             let year = cal.component(.year, from: today)
-            if let resp = (try? await api.getStandings(year: year)) ?? nil {
+            let fetchedStandings = (try? await api.getStandings(year: year)) ?? nil
+            guard isShowing(bdlTeamId) else { return }
+            if let resp = fetchedStandings {
                 standingsLastUpdated = resp.last_updated
                 standingsRows = resp.standings ?? []
                 recentForm    = resp.recent_form
@@ -634,6 +666,7 @@ final class HomeViewModel: ObservableObject {
             playerType: "pitcher", team: lahmanCode, api: api,
         )
         let (b, p) = await (batting, pitching)
+        guard isShowing(bdlTeamId) else { return }
         teamLeaders = TeamLeaders(batting: b, pitching: p)
         isLoadingLeaders = false
     }
@@ -648,7 +681,9 @@ final class HomeViewModel: ObservableObject {
         isLoadingNews = true
         // Carousel is a top-headlines teaser; the full set is behind "See all"
         // (TeamNewsListView, limit 25).
-        news = ((try? await api.getNews(team: lahmanCode, limit: 10)) ?? [])
+        let articles = ((try? await api.getNews(team: lahmanCode, limit: 10)) ?? [])
+        guard isShowing(bdlTeamId) else { return }
+        news = articles
         isLoadingNews = false
     }
 
@@ -767,6 +802,7 @@ final class HomeViewModel: ObservableObject {
         // trigger, fetched concurrently with the two above.
         async let awardsTask: Void = loadTeamAwards(teamId: lahmanCode)
         let (historyResp, postResp, _) = await (historyTask, postseasonTask, awardsTask)
+        guard isShowing(bdlTeamId) else { return }
 
         let rows = (historyResp?.history ?? [])
             .filter { ($0.year ?? 0) >= 1900 }
@@ -783,6 +819,8 @@ final class HomeViewModel: ObservableObject {
     /// just renders its empty state.
     func loadTeamAwards(teamId: String) async {
         let resp = (try? await api.getTeamAwards(teamId: teamId)) ?? nil
+        // Keyed by Lahman code; dropped if the page has moved to another team meanwhile.
+        if let shown = shownTeamId, bdlToLahmanTeamId[shown] != teamId { return }
         self.teamAwards = resp?.awards ?? []
     }
 
@@ -795,6 +833,7 @@ final class HomeViewModel: ObservableObject {
     func loadInjuries(bdlTeamId: Int) async {
         isLoadingInjuries = true
         let (players, resolved) = Self.injuries(await teamRoster(bdlTeamId)?.injuries ?? [])
+        guard isShowing(bdlTeamId) else { return }
         self.injuredPlayers = players
         self.injuredPlayersResolved = resolved
         self.isLoadingInjuries = false
@@ -856,7 +895,9 @@ final class HomeViewModel: ObservableObject {
     /// as "—" rather than dropping them.
     func loadRoster(bdlTeamId: Int) async {
         isLoadingRoster = true
-        self.roster = Self.rosterPlayers(await teamRoster(bdlTeamId)?.players ?? [])
+        let players = Self.rosterPlayers(await teamRoster(bdlTeamId)?.players ?? [])
+        guard isShowing(bdlTeamId) else { return }
+        self.roster = players
         isLoadingRoster = false
     }
 

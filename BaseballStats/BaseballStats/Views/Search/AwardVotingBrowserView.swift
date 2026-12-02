@@ -143,14 +143,17 @@ final class AwardVotingBrowserViewModel: ObservableObject {
         guard let dest = destination else { return }
         votingState = .loading
         do {
-            if let response = try await api.getAwardVoting(
+            let fetched = try await api.getAwardVoting(
                 award: dest.award, year: dest.year, league: dest.league
-            ), !response.entries.isEmpty {
+            )
+            guard !Task.isCancelled else { return }     // replaced by a newer load (see LeaderboardsViewModel.load)
+            if let response = fetched, !response.entries.isEmpty {
                 votingState = .loaded(response)
             } else {
                 votingState = .empty
             }
         } catch {
+            guard !Task.isCancelled else { return }
             votingState = .failed(error.localizedDescription)
         }
     }

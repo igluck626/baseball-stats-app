@@ -248,6 +248,22 @@ final class PlayerCompareViewModel: ObservableObject {
     /// match either). Rejects with `addError` when there's no career of
     /// the required type.
     func add(_ result: PlayerSearchResult) async {
+        // ⚠️ ONE ADD AT A TIME. The room-left, already-added and batter-or-pitcher checks used to run
+        // before the network wait, so two quick picks both passed them: five columns, the same player
+        // twice, or a batter beside a pitcher whose column read all "—" (pre-release audit,
+        // 2026-12-01). Each add now waits for the one before it, so its checks see the finished list.
+        let previous = pendingAdd
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.performAdd(result)
+        }
+        pendingAdd = task
+        await task.value
+    }
+
+    private var pendingAdd: Task<Void, Never>?
+
+    private func performAdd(_ result: PlayerSearchResult) async {
         guard canAddMore else { return }
         guard !players.contains(where: { $0.id == result.player_id }) else { return }
 
@@ -267,7 +283,15 @@ final class PlayerCompareViewModel: ObservableObject {
         }
 
         for type in candidates {
-            if let player = await build(result: result, type: type) {
+            let built: ComparePlayer?
+            do {
+                built = try await build(result: result, type: type)
+            } catch {
+                // A failed request is not "no career": say so, and never fall through to the other side.
+                addError = "Couldn't load \(result.name)'s stats. Check your connection and try again."
+                return
+            }
+            if let player = built {
                 if comparisonType == nil { comparisonType = type }
                 players.append(player)
                 recomputeRangeDefaults()
@@ -415,10 +439,13 @@ final class PlayerCompareViewModel: ObservableObject {
     /// Fetch the career matching `type`, aggregate it, and validate it
     /// carries meaningful data. Returns nil when the player has no usable
     /// career of that type (the mismatch signal).
-    private func build(result: PlayerSearchResult, type: ComparisonType) async -> ComparePlayer? {
+    private func build(result: PlayerSearchResult, type: ComparisonType) async throws -> ComparePlayer? {
+        // Throws when the request fails (offline, server error); nil only when the player has no such
+        // career (a 404 reads as nil in `getOptional`). The two used to be one `try?` — offline, the
+        // alert said "Mike Trout has no batter career stats to compare."
         switch type {
         case .batter:
-            guard let career = try? await api.getPlayerCareerStats(playerId: result.player_id),
+            guard let career = try await api.getPlayerCareerStats(playerId: result.player_id),
                   let seasons = career.seasons, !seasons.isEmpty else { return nil }
             // Require real plate work so a pure pitcher's empty batting
             // line doesn't masquerade as a batter.
@@ -431,7 +458,7 @@ final class PlayerCompareViewModel: ObservableObject {
             )
 
         case .pitcher:
-            guard let career = try? await api.getPitcherCareerStats(playerId: result.player_id),
+            guard let career = try await api.getPitcherCareerStats(playerId: result.player_id),
                   let seasons = career.seasons, !seasons.isEmpty else { return nil }
             guard (Self.aggregatePitching(seasons)["IP"].flatMap { $0 } ?? 0) >= 1 else { return nil }
             return ComparePlayer(
@@ -887,6 +914,7 @@ struct PlayerCompareView: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
             .buttonStyle(.plain)
+            .disabled(vm.isAdding)
         }
     }
 
@@ -1126,15 +1154,26 @@ private struct ComparePlayerSearchSheet: View {
     var body: some View {
         NavigationStack {
             Group {
+                // The same four states as the Search tab: it used to show "Type a name…" for a search
+                // that failed or matched nobody too (pre-release audit, 2026-12-01).
+                let trimmed = vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if vm.isLoading && vm.results.isEmpty {
                     ProgressView().controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if vm.results.isEmpty {
+                } else if vm.errorMessage != nil, vm.results.isEmpty, trimmed.count >= 2 {
+                    ContentUnavailableView(
+                        "Couldn't Search",
+                        systemImage: "wifi.exclamationmark",
+                        description: Text("Check your connection and try again.")
+                    )
+                } else if trimmed.count < 2 {
                     ContentUnavailableView(
                         "Search Players",
                         systemImage: "magnifyingglass",
                         description: Text("Type a name to find a player to add.")
                     )
+                } else if vm.results.isEmpty {
+                    ContentUnavailableView.search(text: trimmed)
                 } else {
                     List(vm.results) { player in
                         Button {

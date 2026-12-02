@@ -3678,14 +3678,24 @@ private struct MultiYearSummarySheet: View {
         .frame(height: dataRowHeight, alignment: .center)
     }
 
+    /// The picked seasons this side actually has a row for. ⚠️ The selection is shared by the Batting
+    /// and Pitching toggle, so a two-way player's picks can include years with no line on the side
+    /// shown; dividing "Per Season" by every pick shrank the averages (pre-release audit, 2026-12-01).
+    private var sideYears: Set<Int> {
+        let years: [Int] = showingBatting
+            ? battingSeasons.compactMap(\.year) : pitchingSeasons.compactMap(\.year)
+        let onSide = selectedYears.intersection(years)
+        return onSide.isEmpty ? selectedYears : onSide
+    }
+
     private var rangeText: String {
-        let years = selectedYears.sorted()
+        let years = sideYears.sorted()
         guard let first = years.first, let last = years.last else { return "" }
         return first == last ? "\(first)" : "\(first)–\(last)"
     }
 
     private var countText: String {
-        let n = selectedYears.count
+        let n = sideYears.count
         return "· \(n) season\(n == 1 ? "" : "s")"
     }
 
@@ -3783,7 +3793,7 @@ private struct MultiYearSummarySheet: View {
     }
 
     private var perSeasonValues: [String] {
-        let n = Double(max(selectedYears.count, 1))
+        let n = Double(max(sideYears.count, 1))
         if showingBatting {
             let agg = battingAgg
             return [

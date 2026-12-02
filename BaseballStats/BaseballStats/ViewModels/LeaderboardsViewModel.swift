@@ -408,8 +408,12 @@ final class LeaderboardsViewModel: ObservableObject {
                 yearTo:     sendRange ? committedYearTo   : nil,
                 limit:      displayedLimit
             )
+            // A load replaced by a newer one (`.task(id:)` cancels it) publishes nothing — its "cancelled" error
+            // used to flash "Couldn't load" until the new answer came (pre-release audit, 2026-12-01).
+            guard !Task.isCancelled else { return }
             entries = Self.dedupe(response?.leaders ?? [])
         } catch {
+            guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
             entries = []
         }
