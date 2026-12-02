@@ -141,7 +141,10 @@ final class BoxScoreViewModel: ObservableObject {
         )
     }
 
-    func load() async {
+    /// - Parameter liveExpected: whether the live store will stream this game. A game whose
+    ///   schedule still says live but which the (fresh) live list doesn't hold gets no stream —
+    ///   waiting for one left the box score on an endless spinner — so it loads like a final.
+    func load(liveExpected: Bool = true) async {
         isLoading = true
         error = nil
         // LIVE games: `LiveGameStore` owns the /live/games/{id} detail now
@@ -149,7 +152,7 @@ final class BoxScoreViewModel: ObservableObject {
         // which populates boxScore / live / plays (and, once, the derived stats)
         // and clears `isLoading`. So there's nothing to fetch here for a live
         // game — leaving `isLoading` true until the first snapshot lands.
-        guard game.phase != .live else { return }
+        guard !(game.phase == .live && liveExpected) else { return }
 
         // RETROSHEET BOX SCORE — every season through 2025, not merely the
         // pre-2000 ones. Both point-in-time helpers resolve through BDL player
@@ -730,6 +733,14 @@ struct BoxScoreView: View {
     /// (Phase 2, step 5). Opening a box score OVER its Scores/Home card takes
     /// that game's refcount 1→2, sharing the existing loop.
     @State private var subscriberID = LiveGameStore.SubscriberID()
+    /// Whether THIS view holds a detail subscription. The store evicts a game's snapshot both on a
+    /// 404 (the game ended) and when its last subscriber leaves; only while we're subscribed does a
+    /// vanished snapshot mean "over".
+    @State private var detailSubscribed = false
+    /// Whether this view holds the live-LIST poll. It's only polled while Home or Scores is on
+    /// screen otherwise, so a box score opened from Standings, a team page or a schedule never
+    /// learned that its game had ended (and one that had ended before it opened spun forever).
+    @State private var listHeld = false
     @State private var pendingPlayerLookup: Int?
     @State private var navigationError: String?
     /// User override for the team-selector segmented control. nil
@@ -837,6 +848,43 @@ struct BoxScoreView: View {
     /// `game.phase` — so the header / situation flip to live exactly when live
     /// data arrives, and fall back to `game` for final / pre-game.
     private var isLiveNow: Bool { vm.live != nil }
+
+    private func subscribeDetail() {
+        detailSubscribed = true
+        liveStore.subscribeDetail(vm.game.gamePk, owner: subscriberID, immediate: true)
+    }
+
+    /// The flag goes first: the eviction this may cause must not read as the game ending.
+    private func unsubscribeDetail() {
+        detailSubscribed = false
+        liveStore.unsubscribeDetail(vm.game.gamePk, owner: subscriberID)
+    }
+
+    /// Hold the live-list poll while this box score is on screen for a game the schedule calls
+    /// live (on any tab — Standings, a team page, a schedule sheet), so it learns when the game ends.
+    private func updateListHold() {
+        let want = vm.game.phase == .live && navigation.shouldPoll(on: owningTab)
+        if want, !listHeld {
+            listHeld = true
+            liveStore.subscribeList(owner: subscriberID)
+        } else if !want {
+            releaseList()
+        }
+    }
+
+    private func releaseList() {
+        guard listHeld else { return }
+        listHeld = false
+        liveStore.unsubscribeList(owner: subscriberID)
+    }
+
+    /// The game ended while we streamed it (it left the live list, or its snapshot came back 404):
+    /// fold the last snapshot into a final at once, then refetch the authoritative final.
+    private func endLiveGame() {
+        unsubscribeDetail()
+        vm.beginFinalize()
+        Task { await vm.completeFinalize() }
+    }
 
     /// Default-selected team when the user hasn't tapped the segmented control
     /// yet. Live → the batting side (top of inning → away is offense); else
@@ -986,7 +1034,8 @@ struct BoxScoreView: View {
             gameRecord = (try? await APIClient.shared.getGameRecords(date: date))?[vm.game.gamePk]
         }
         .task {
-            await vm.load()
+            updateListHold()
+            await vm.load(liveExpected: isLive)
             guard shouldSubscribeLive else { return }   // final / pre-game (not in live set): no subscription
             // Seed from whatever the store already has — a box score usually
             // opens OVER a Scores/Home card already subscribed to this game, so
@@ -997,14 +1046,21 @@ struct BoxScoreView: View {
             // Subscribe (immediate: true). Over a card already watching this game
             // it's refcount 1→2 sharing one loop; a fresh open (e.g. ScheduleSheet)
             // is 0→1, which the store always leads with a fetch.
-            liveStore.subscribeDetail(vm.game.gamePk, owner: subscriberID, immediate: true)
+            subscribeDetail()
         }
         // Feed each fresh store snapshot into the view model (drives the banner /
         // linescore / situation / plays, all from one consistent LiveGameDetail).
         // This also catches the pre-game→live transition: when a card (or our own
         // subscribe below) first populates detail for this game, it applies here.
         .onChange(of: liveStore.detail[vm.game.gamePk]) { _, detail in
-            if let detail { vm.applyLiveDetail(detail) }
+            if let detail {
+                vm.applyLiveDetail(detail)
+            } else if detailSubscribed, vm.live != nil {
+                // The snapshot vanished while we were still subscribed: the server answered 404
+                // — the game is over. (Ignored before, so a box score whose live list wasn't
+                // being polled stayed "LIVE" on its last snapshot until it was closed.)
+                endLiveGame()
+            }
         }
         // Subscribe/unsubscribe as liveness + visibility change. A game that
         // flips to live while open (enters the store's live set) subscribes here;
@@ -1015,11 +1071,12 @@ struct BoxScoreView: View {
                 if let detail = liveStore.detail[vm.game.gamePk] {
                     vm.applyLiveDetail(detail)
                 }
-                liveStore.subscribeDetail(vm.game.gamePk, owner: subscriberID, immediate: true)
+                subscribeDetail()
             } else {
-                liveStore.unsubscribeDetail(vm.game.gamePk, owner: subscriberID)
+                unsubscribeDetail()
             }
         }
+        .onChange(of: navigation.shouldPoll(on: owningTab)) { _, _ in updateListHold() }
         // END transition: the game left the store's live set while we were
         // streaming it. `beginFinalize()` (SYNCHRONOUS, this same actor turn)
         // folds the last snapshot into a coherent `.final` game and clears
@@ -1030,12 +1087,13 @@ struct BoxScoreView: View {
         // this guard blocks re-entry, and a final game never re-enters `liveList`.
         .onChange(of: liveStore.liveList[vm.game.gamePk] != nil) { wasInList, isInList in
             if wasInList, !isInList, vm.live != nil {
-                liveStore.unsubscribeDetail(vm.game.gamePk, owner: subscriberID)
-                vm.beginFinalize()
-                Task { await vm.completeFinalize() }
+                endLiveGame()
             }
         }
-        .onDisappear { liveStore.unsubscribeDetail(vm.game.gamePk, owner: subscriberID) }
+        .onDisappear {
+            unsubscribeDetail()
+            releaseList()
+        }
         .overlay(alignment: .top) {
             VStack(spacing: 6) {
                 if pendingPlayerLookup != nil {

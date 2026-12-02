@@ -53,6 +53,8 @@ final class ScoresViewModel: ObservableObject {
     /// Currently selected calendar day. Starts at today (local time).
     @Published var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @Published var games: [Game] = []
+    /// The date `games` was last loaded for — so a failed reload of that same day keeps them.
+    private var loadedDate: Date?
     @Published var isLoading: Bool = false
     /// In-flight `finalize` retry chain, so a second game ending replaces the
     /// first chase rather than running two slate refreshes against each other.
@@ -209,7 +211,13 @@ final class ScoresViewModel: ObservableObject {
     /// game that WAS live drops out of the live set (it ended), do one full
     /// `load` to capture its final state + records.
     func applyLiveList(_ liveById: [Int: LiveGameSummary], date: Date) async {
-        guard Calendar.current.isDateInToday(date) else { return }
+        // ⚠️ NOT "today only". Game ids are unique across dates, so a live game merges into
+        // whatever slate holds it — and after local midnight the slate still on screen is
+        // "yesterday", which is where a late West Coast game IS (the pre-release audit,
+        // 2026-12-01: the old guard stopped the merge and the stale-card protection at 12:00).
+        guard isStillCurrent(date) else { return }
+        let onSlate = Set(games.map(\.gamePk))
+        let liveById = liveById.filter { onSlate.contains($0.key) }
         let wereLive = Set(games.filter { $0.phase == .live }.map(\.gamePk))
 
         games = games.map { g in
@@ -367,8 +375,13 @@ final class ScoresViewModel: ObservableObject {
     }
 
     func load(date: Date, bypassCache: Bool = false) async {
-        isLoading = true
-        error = nil
+        // A load for a date the user has left (a finished game's chase, say) must not touch the
+        // screen: it used to set the spinner and clear the error of the day now on screen, then
+        // return without resetting either — an endless spinner. Its result is dropped below.
+        if isStillCurrent(date) {
+            isLoading = true
+            error = nil
+        }
         // Year-of-the-selected-date is the right key for standings —
         // a user scrolling back to October 2024 should see the 2024
         // division ranks, not the live 2026 ones. Records are per date.
@@ -382,15 +395,27 @@ final class ScoresViewModel: ObservableObject {
             guard isStillCurrent(date) else { return }
             self.games = fetched
             self.error = nil
+            self.loadedDate = date
+            // Keep only ids still on the slate — switching to another date must not
+            // inherit today's ended games. A pk that is now genuinely `.final` can
+            // stay; `isOver` would answer true either way. Only on a SUCCESSFUL load:
+            // a failed one used to empty the list and, with it, this memory.
+            self.endedLocally.formIntersection(Set(self.games.map(\.gamePk)))
         } catch {
             guard isStillCurrent(date) else { return }
-            self.error = Self.message(for: error)
-            self.games = []
+            if Task.isCancelled {                // the view went away: nothing to report
+                isLoading = false
+                return
+            }
+            // A failed RE-load of the day already on screen (a finished game's chase, a
+            // dropped request) keeps the games showing; only a day never loaded shows the error.
+            let sameDay = loadedDate.map { Calendar.current.isDate($0, inSameDayAs: date) } ?? false
+            if !(sameDay && !self.games.isEmpty) {
+                self.error = Self.message(for: error)
+                self.games = []
+                self.endedLocally = []
+            }
         }
-        // Keep only ids still on the slate — switching to another date must not
-        // inherit today's ended games. A pk that is now genuinely `.final` can
-        // stay; `isOver` would answer true either way.
-        self.endedLocally.formIntersection(Set(self.games.map(\.gamePk)))
         // Awaited AFTER the games await so a slow standings or records fetch
         // can't block the score cards from rendering. Both nil-coalesce to
         // empty on failure — the record and rank lines just don't render.

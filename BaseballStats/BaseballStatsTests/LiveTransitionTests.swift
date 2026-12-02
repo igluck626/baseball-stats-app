@@ -75,8 +75,14 @@ private final class FakeSlate: SlateProviding, @unchecked Sendable {
         }
     }
 
+    /// From this call number on (0-based), every slate read fails — a dropped request.
+    var failFromCall: Int?
+
     func getGames(date: String, bypassCache: Bool) async throws -> [BDLGame] {
-        next(date: date, bypassCache: bypassCache)
+        let n = callCount
+        let games = next(date: date, bypassCache: bypassCache)
+        if let f = failFromCall, n >= f { throw FakeLiveFeedError() }
+        return games
     }
 }
 
@@ -294,6 +300,52 @@ struct FinalizeTests {
 }
 
 // MARK: - 2b. Home carries the same rule
+
+/// A failed reload and a game still live after midnight (the pre-release audit, 2026-12-01).
+@MainActor
+struct ScoresReloadTests {
+    private static let noDelays: [UInt64] = [0, 0, 0, 0, 0]
+
+    /// The chase after a game ends re-reads the slate; if those reads fail, the list stays up and the
+    /// game still reads as over — it used to empty the list ("Couldn't load scores") and forget the ending.
+    @Test func aFailedReloadOfTheSameDayKeepsTheGamesAndTheEnding() async throws {
+        let gameId = 5059646
+        let slate = FakeSlate(gameId: gameId, statusSequence: ["STATUS_IN_PROGRESS"])
+        let vm = ScoresViewModel(slate: slate, finalizeDelays: Self.noDelays)
+        await vm.load(date: Date())
+        await vm.applyLiveList([gameId: makeSummary(gameId: gameId)], date: Date())
+        slate.failFromCall = slate.callCount               // every read from now on fails
+        await vm.applyLiveList([:], date: Date())          // the last out → the chase starts
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let game = try #require(vm.games.first, "the list must survive the failed reloads")
+        #expect(vm.isOver(game), "and the game must still read as over")
+        #expect(vm.error == nil, "no error screen for a dropped re-read")
+    }
+
+    /// A day never loaded still reports its failure.
+    @Test func aFailedFirstLoadStillShowsTheError() async throws {
+        let slate = FakeSlate(gameId: 1, statusSequence: ["STATUS_FINAL"])
+        slate.failFromCall = 0
+        let vm = ScoresViewModel(slate: slate, finalizeDelays: Self.noDelays)
+        await vm.load(date: Date())
+        #expect(vm.games.isEmpty && vm.error != nil)
+    }
+
+    /// After local midnight the slate on screen is "yesterday", where a late game still is: its live
+    /// updates and its ending must still land (the old "today only" guard dropped both).
+    @Test func aLateGameStillMergesAfterMidnight() async throws {
+        let gameId = 5059700
+        let slate = FakeSlate(gameId: gameId, statusSequence: ["STATUS_IN_PROGRESS"])
+        let vm = ScoresViewModel(slate: slate, finalizeDelays: Self.noDelays)
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        vm.selectedDate = yesterday
+        await vm.load(date: yesterday)
+        await vm.applyLiveList([gameId: makeSummary(gameId: gameId)], date: yesterday)
+        await vm.applyLiveList([:], date: yesterday)       // it ends at 12:40 a.m.
+        let game = try #require(vm.games.first)
+        #expect(vm.isOver(game), "the ending must register on yesterday's slate")
+    }
+}
 
 @MainActor
 struct HomeEndedGameTests {
