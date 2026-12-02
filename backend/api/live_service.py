@@ -36,7 +36,12 @@ import data_service
 import game_leaders_live
 import team_contact
 import team_stats
-from cache import cache as _cache
+from cache import TTLCache
+# ⚠️ LIVE STATE HAS ITS OWN STORE. It shared the endpoint-payload cache, which the nightly, the
+# WAR / OPS+ writers and /admin/cache/clear all wipe — and that wipe, during day games, emptied
+# /live/games for ~50 s and threw away the slots and leaders already shown (the pre-release
+# audit, 2026-12-01). Nothing outside this module reads these keys.
+_cache = TTLCache()
 from slot_codes import _slot_codes, _carried_codes, carry_forward
 
 log = logging.getLogger("live_service")

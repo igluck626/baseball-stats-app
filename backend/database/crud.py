@@ -83,13 +83,59 @@ def save_player(db: Session, player_info: dict) -> None:
                 setattr(existing, field, value)
 
 
+SEARCH_LIMIT = 50
+
+
+def _search_terms(name: str) -> list[str]:
+    """The words of a name query long enough to filter on (2+ characters), with LIKE's own
+    wildcards escaped. One-letter words ("A J") are dropped — and a query made only of them
+    has no terms, so it matches nobody rather than every player in the database."""
+    # Name suffixes are dropped too: our names carry none ("Ken Griffey"), so "Ken Griffey Jr"
+    # required a "Jr" no row has and found nobody.
+    suffixes = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+    return [p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            for p in name.strip().split() if len(p) > 1 and p.lower() not in suffixes]
+
+
+def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT) -> list[tuple]:
+    """[(row, rank_key)] for a name search on one bio table, best first, at most `limit`.
+
+    Every word must appear in the name. Ranked IN THE DATABASE, before any per-player work:
+      1. the whole name equals the query (a full-name query only),
+      2. a word of the name starts with the query's first word ("jo" → "Joe", "Jose", "Johnson"
+         before "Bojo"),
+      3. the latest season with games, newest first (so the active Joe ranks over the 1890s one),
+      4. the name.
+    The unranked search returned every match in no order — "jo" matched 1,877 players and took 18 s,
+    because each one then cost several more queries."""
+    terms = _search_terms(name)
+    if not terms:
+        return []
+    q = db.query(model)
+    for t in terms:
+        q = q.filter(model.name.ilike(f"%{t}%", escape="\\"))
+    first = terms[0]
+    # Exact only for a full name (2+ words): a one-word "smith" equalling a record known only as
+    # "Smith" put old one-name rows above every Smith anyone means.
+    from sqlalchemy import false
+    exact = (func.lower(model.name) == name.strip().lower()) if len(terms) >= 2 else false()
+    starts = or_(model.name.ilike(f"{first}%", escape="\\"), model.name.ilike(f"% {first}%", escape="\\"))
+    from sqlalchemy import case, literal_column
+    # The latest season with games, batting or pitching (a correlated subquery on the bio row).
+    latest_col = literal_column(
+        "(SELECT max(s.year) FROM (SELECT year FROM player_seasons WHERE player_id = {t}.player_id AND \"G\" > 0 "
+        "UNION ALL SELECT year FROM pitcher_seasons WHERE player_id = {t}.player_id AND \"G\" > 0) s)"
+        .format(t=model.__tablename__))
+    rows = (q.add_columns(case((exact, 0), else_=1), case((starts, 0), else_=1), latest_col)
+             .order_by(case((exact, 0), else_=1), case((starts, 0), else_=1),
+                       latest_col.desc().nulls_last(), model.name)
+             .limit(limit).all())
+    return [(r[0], (r[1], r[2], -(r[3] or 0), r[0].name or "")) for r in rows]
+
+
 def search_players_by_name(db: Session, name: str) -> list[Player]:
-    """Case-insensitive name search; all words in the query must appear in the name."""
-    q = db.query(Player)
-    for part in name.strip().split():
-        if len(part) > 1:
-            q = q.filter(Player.name.ilike(f"%{part}%"))
-    return q.all()
+    """Case-insensitive name search, best first (see search_bio_ranked)."""
+    return [r for r, _ in search_bio_ranked(db, Player, name)]
 
 
 def get_player_seasons(db: Session, player_id: int) -> list[PlayerSeason]:
@@ -139,12 +185,8 @@ def save_pitcher(db: Session, player_info: dict) -> None:
 
 
 def search_pitchers_by_name(db: Session, name: str) -> list[Pitcher]:
-    """Case-insensitive name search; all words in the query must appear in the name."""
-    q = db.query(Pitcher)
-    for part in name.strip().split():
-        if len(part) > 1:
-            q = q.filter(Pitcher.name.ilike(f"%{part}%"))
-    return q.all()
+    """Case-insensitive name search, best first (see search_bio_ranked)."""
+    return [r for r, _ in search_bio_ranked(db, Pitcher, name)]
 
 
 def get_pitcher_seasons(db: Session, player_id: int) -> list[PitcherSeason]:

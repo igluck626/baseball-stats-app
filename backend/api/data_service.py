@@ -49,6 +49,8 @@ from sqlalchemy.orm import aliased
 from database import connection, crud
 from database.models import PitcherSeason as _PitcherSeason
 from database.models import PlayerSeason as _PlayerSeason
+from database.models import Player as _PlayerModel
+from database.models import Pitcher as _PitcherModel
 
 _PS_COLUMNS       = [c.key for c in _PlayerSeason.__table__.columns  if c.key != "player_id"]
 _PS_PITCH_COLUMNS = [c.key for c in _PitcherSeason.__table__.columns if c.key != "player_id"]
@@ -698,39 +700,46 @@ def search_player(name: str) -> list[dict]:
     if not connection.db_available():
         return []
 
-    try:
-        with connection.get_session() as db:
-            batter_rows  = {r.player_id: r for r in crud.search_players_by_name(db, name)}
-            pitcher_rows = {r.player_id: r for r in crud.search_pitchers_by_name(db, name)}
-            out: dict[int, dict] = {}
-            for pid in set(batter_rows) | set(pitcher_rows):
-                row, is_pitcher = _choose_active_bio_row(
-                    batter_rows.get(pid), pitcher_rows.get(pid), db,
-                )
-                team_display, team_code, latest_season = _latest_team_info(
-                    db, row.player_id, pitcher=is_pitcher,
-                )
-                out[pid] = {
-                    "player_id":       row.player_id,
-                    "name":            row.name,
-                    "bbref_id":        row.bbref_id,
-                    "retro_id":        row.retro_id,
-                    "mlb_debut":       row.mlb_debut,
-                    "mlb_last_season": row.mlb_last_season,
-                    "current_team":    team_display,
-                    "team_code":       team_code,
-                    # Year of the most recent season row we hold. See
-                    # `_latest_team_info` — this is what tells a client
-                    # whether a man is still playing, where
-                    # `mlb_last_season` can lag a year behind.
-                    "latest_season":   latest_season,
-                    "is_pitcher":      is_pitcher,
-                    **_bio_dict(row, db),
-                }
-    except Exception:
-        return []
+    # A database error is NOT "no players": it used to be swallowed into [] and read as a 404
+    # "No players found". It now propagates (the endpoint answers 503).
+    with connection.get_session() as db:
+        ranked_bat = crud.search_bio_ranked(db, _PlayerModel, name)
+        ranked_pit = crud.search_bio_ranked(db, _PitcherModel, name)
+        batter_rows  = {r.player_id: r for r, _ in ranked_bat}
+        pitcher_rows = {r.player_id: r for r, _ in ranked_pit}
+        # Best rank either side has for a player, then the best SEARCH_LIMIT players in that
+        # order — only those get the per-player lookups below.
+        key: dict[int, tuple] = {}
+        for r, k in ranked_bat + ranked_pit:
+            key[r.player_id] = min(k, key.get(r.player_id, k))
+        order = sorted(key, key=lambda pid: key[pid])[:crud.SEARCH_LIMIT]
+        out: dict[int, dict] = {}
+        for pid in order:
+            row, is_pitcher = _choose_active_bio_row(
+                batter_rows.get(pid), pitcher_rows.get(pid), db,
+            )
+            team_display, team_code, latest_season = _latest_team_info(
+                db, row.player_id, pitcher=is_pitcher,
+            )
+            out[pid] = {
+                "player_id":       row.player_id,
+                "name":            row.name,
+                "bbref_id":        row.bbref_id,
+                "retro_id":        row.retro_id,
+                "mlb_debut":       row.mlb_debut,
+                "mlb_last_season": row.mlb_last_season,
+                "current_team":    team_display,
+                "team_code":       team_code,
+                # Year of the most recent season row we hold. See
+                # `_latest_team_info` — this is what tells a client
+                # whether a man is still playing, where
+                # `mlb_last_season` can lag a year behind.
+                "latest_season":   latest_season,
+                "is_pitcher":      is_pitcher,
+                **_bio_dict(row, db),
+            }
 
-    return list(out.values())
+    return [out[pid] for pid in order]
 
 
 def get_player_by_bdl_id(bdl_id: int) -> Optional[dict]:

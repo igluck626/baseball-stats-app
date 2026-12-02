@@ -69,9 +69,14 @@ for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
     for node in ast.walk(fn):
         if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_includes_today":
             calls[fn.name] = True
-check("pitcher_record_at_date + batter_stats_at_date call _includes_today",
-      sorted(calls), sorted(k for k in calls if "at_date" in k) or ["<none>"])
-check("  ...and there are exactly two callers", len(calls), 2)
+check("pitcher_record_at_date + batter_stats_at_date call _includes_today (the endpoints, and their per-game form)",
+      sorted(calls), ["_includes_this_game", "player_batter_stats_at_date", "player_pitcher_record_at_date"])
+check("  ...and there are exactly three callers", len(calls), 3)
+# `_includes_this_game` (a doubleheader's one game, 2026-12-01) must apply the same stopgap before
+# its own per-game answer, so an old build after the season still refuses.
+src = ast.get_source_segment(open(MAIN).read(), next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                                                    and n.name == "_includes_this_game"))
+check("  ...and _includes_this_game applies the stopgap itself", "_LAST_REGULAR_SEASON_DAY" in src, True)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

@@ -1396,7 +1396,11 @@ def search_players(name: str = Query(..., min_length=2, description="Player name
     cached = _cache.get(key)
     if cached is not None:
         return cached
-    results = data_service.search_player(name)
+    try:
+        results = data_service.search_player(name)
+    except Exception as exc:  # noqa: BLE001 — a database error is not "no players"
+        log.warning("search_players(%r) failed: %s", name, exc)
+        raise HTTPException(status_code=503, detail="Search is unavailable right now")
     if not results:
         raise HTTPException(status_code=404, detail=f"No players found matching '{name}'")
     payload = {"query": name, "results": results}
@@ -1784,6 +1788,44 @@ def _includes_today(rows, game_date, postseason: bool = False) -> bool:
     return any(r.game_date == game_date for r in rows)
 
 
+def _as_utc(t):
+    """A start time without a zone is read as UTC (the stored starts all carry one). Anything
+    that isn't a datetime — FastAPI's Query default when the endpoint is called as a plain
+    function — means "not given"."""
+    if not isinstance(t, datetime.datetime):
+        return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=datetime.timezone.utc)
+
+
+def _through_game(rows, game_date, game_start):
+    """Rows through the displayed game. Without `game_start` (older apps), every row through
+    the date. With it, a row on the same date counts only if that game started no later —
+    so game 1 of a doubleheader no longer counts game 2's home runs and decision. A row with
+    no start time (Retrosheet) can't be placed and still counts, as before."""
+    game_start = _as_utc(game_start)
+    if game_start is None:
+        return rows
+    cutoff = game_start + datetime.timedelta(minutes=1)
+    return [r for r in rows
+            if r.game_date != game_date or r.game_start is None or r.game_start <= cutoff]
+
+
+def _includes_this_game(rows, game_date, game_start, postseason: bool = False) -> bool:
+    """`_includes_today`, but for one game when its start is known: whether THIS game's row is
+    in yet (a row that started within 10 minutes of it). Game 1 being in no longer says game 2
+    is; without a start time it is `_includes_today`."""
+    game_start = _as_utc(game_start)
+    if game_start is None:
+        return _includes_today(rows, game_date, postseason)
+    last = _LAST_REGULAR_SEASON_DAY.get(game_date.year)
+    if not postseason and last is not None and game_date > last:
+        return True
+    same_day = [r for r in rows if r.game_date == game_date]
+    if any(r.game_start is None for r in same_day):
+        return bool(same_day)
+    return any(abs((r.game_start - game_start).total_seconds()) <= 600 for r in same_day)
+
+
 _RESULT_OF = {"W": "W", "L": "L", "SV": "S"}
 
 
@@ -1824,6 +1866,9 @@ def player_pitcher_record_at_date(
         description="Cumulative through this date (inclusive). yyyy-mm-dd.",
     ),
     postseason: bool = False,   # the date's postseason instead of its regular season
+    game_start: datetime.datetime | None = Query(
+        None, description="The displayed game's start (ISO). Given, a doubleheader's other game "
+                          "only counts if it started earlier."),
 ):
     """Pitcher's cumulative W-L-SV through `game_date` (inclusive),
     counted from this player's `pitching_gamelogs` rows for the
@@ -1860,12 +1905,15 @@ def player_pitcher_record_at_date(
         rows = _postseason_rows(db, PostseasonPitchingGameLog, ("result", "game_date", "W", "L", "SV"),
                                 player_id, game_date) if postseason else (
             db.query(PitchingGameLog.result, PitchingGameLog.game_date,
-                     PitchingGameLog.W, PitchingGameLog.L, PitchingGameLog.SV)
+                     PitchingGameLog.W, PitchingGameLog.L, PitchingGameLog.SV, PitchingGameLog.game_start)
               .filter(PitchingGameLog.player_id == player_id)
               .filter(PitchingGameLog.season    == season)
               .filter(PitchingGameLog.game_date <= game_date)
               .all()
         )
+        if not postseason:
+            all_rows = rows
+            rows = _through_game(rows, game_date, game_start)
     # ⚠️ A DECISION BALLDONTLIE DIDN'T SHIP is NULL in both `result` and the
     # W/L/SV columns: unknown, not "no decision". Installed apps (build 17)
     # decode wins/losses/saves as a non-optional Int, so the numbers stay —
@@ -1875,7 +1923,8 @@ def player_pitcher_record_at_date(
     losses = sum(1 for r in rows if _decision(r, "L") == 1)
     saves  = sum(1 for r in rows if _decision(r, "SV") == 1)
     unknown = any(_decision(r, "W") is None for r in rows)
-    includes_today = _includes_today(rows, game_date, postseason)
+    includes_today = (_includes_today(rows, game_date, postseason) if postseason
+                      else _includes_this_game(all_rows, game_date, game_start))
     return {
         "player_id":      player_id,
         "game_date":      game_date.isoformat(),
@@ -1902,6 +1951,9 @@ def player_batter_stats_at_date(
         description="Cumulative through this date (inclusive). yyyy-mm-dd.",
     ),
     postseason: bool = False,   # the date's postseason instead of its regular season
+    game_start: datetime.datetime | None = Query(
+        None, description="The displayed game's start (ISO). Given, a doubleheader's other game "
+                          "only counts if it started earlier."),
 ):
     """Batter's cumulative HR / 2B / 3B through `game_date`
     (inclusive), counted from this player's `batting_gamelogs`
@@ -1936,12 +1988,16 @@ def player_batter_stats_at_date(
                 BattingGameLog.game_date,
                 BattingGameLog.AB,
                 BattingGameLog.BB,
+                BattingGameLog.game_start,
             )
               .filter(BattingGameLog.player_id == player_id)
               .filter(BattingGameLog.season    == season)
               .filter(BattingGameLog.game_date <= game_date)
               .all()
         )
+        if not postseason:
+            all_rows = rows
+            rows = _through_game(rows, game_date, game_start)
     home_runs = sum((r.HR      or 0) for r in rows)
     doubles   = sum((r.doubles or 0) for r in rows)
     triples   = sum((r.triples or 0) for r in rows)
@@ -1950,7 +2006,8 @@ def player_batter_stats_at_date(
     # non-optional Int, so the numbers stay (null would fail the whole
     # response); the `*_unknown` flags let a current app show "—" instead.
     active = [r for r in rows if (r.AB or 0) > 0 or (r.BB or 0) > 0]
-    includes_today = _includes_today(rows, game_date, postseason)
+    includes_today = (_includes_today(rows, game_date, postseason) if postseason
+                      else _includes_this_game(all_rows, game_date, game_start))
     return {
         "player_id":      player_id,
         "game_date":      game_date.isoformat(),
