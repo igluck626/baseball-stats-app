@@ -1193,3 +1193,19 @@ struct RecordAdjustmentTests {
                 == .init(w: 75, l: 76))
     }
 }
+
+/// The season-so-far request for one game of a doubleheader (`APIClient.atDateQuery`): the displayed game's start goes
+/// along, so the server counts only games up to that one; without one the request is exactly what installed apps send.
+@Suite struct AtDateQueryTests {
+    @Test func theGameStartGoesAlongWhenKnown() {
+        let start = ISO8601DateFormatter().date(from: "2026-08-29T23:10:00Z")!
+        let q = APIClient.atDateQuery(gameDate: "2026-08-29", postseason: false, gameStart: start)
+        #expect(q.map(\.name) == ["game_date", "game_start"])
+        #expect(q.last?.value == "2026-08-29T23:10:00Z")
+    }
+
+    @Test func withoutOneTheRequestIsUnchanged() {
+        let q = APIClient.atDateQuery(gameDate: "2026-08-29", postseason: true)
+        #expect(q.map(\.name) == ["game_date", "postseason"])
+    }
+}

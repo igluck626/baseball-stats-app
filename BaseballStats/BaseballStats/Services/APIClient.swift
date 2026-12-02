@@ -153,11 +153,11 @@ final class APIClient {
     /// notable-plays lines stay accurate even when BDL's season-stats
     /// snapshot is stale.
     func getBatterStatsAtDate(
-        playerId: Int, gameDate: String, postseason: Bool = false,
+        playerId: Int, gameDate: String, postseason: Bool = false, gameStart: Date? = nil,
     ) async throws -> BatterStatsAtDate? {
         let url = try buildURL(
             path: "/players/\(playerId)/batter-stats-at-date",
-            query: Self.atDateQuery(gameDate: gameDate, postseason: postseason),
+            query: Self.atDateQuery(gameDate: gameDate, postseason: postseason, gameStart: gameStart),
         )
         guard let resp: BatterStatsAtDateResponse = try await getOptional(url) else {
             return nil
@@ -168,9 +168,12 @@ final class APIClient {
     /// The record-at-date query: the date, and on a playoff game
     /// `postseason=true` so the server counts that October's games — "2B:
     /// Rice (3)" is his postseason total there, not the regular season's.
-    static func atDateQuery(gameDate: String, postseason: Bool) -> [URLQueryItem] {
+    static func atDateQuery(gameDate: String, postseason: Bool, gameStart: Date? = nil) -> [URLQueryItem] {
         [URLQueryItem(name: "game_date", value: gameDate)]
             + (postseason ? [URLQueryItem(name: "postseason", value: "true")] : [])
+            // The displayed game's start: in a doubleheader the server then counts only games
+            // up to this one, so game 1's "(N)" and W-L don't include game 2.
+            + (gameStart.map { [URLQueryItem(name: "game_start", value: ISO8601DateFormatter().string(from: $0))] } ?? [])
     }
 
     /// The response bytes → `BatterStatsAtDate`, the step the fetch takes —
@@ -199,11 +202,11 @@ final class APIClient {
     /// independent of any later games that may have updated BDL's
     /// season-stats snapshot.
     func getPitcherRecordAtDate(
-        playerId: Int, gameDate: String, postseason: Bool = false,
+        playerId: Int, gameDate: String, postseason: Bool = false, gameStart: Date? = nil,
     ) async throws -> PitcherRecord? {
         let url = try buildURL(
             path: "/players/\(playerId)/pitcher-record-at-date",
-            query: Self.atDateQuery(gameDate: gameDate, postseason: postseason),
+            query: Self.atDateQuery(gameDate: gameDate, postseason: postseason, gameStart: gameStart),
         )
         guard let resp: PitcherRecordResponse = try await getOptional(url) else {
             return nil

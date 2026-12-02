@@ -308,6 +308,8 @@ final class BoxScoreViewModel: ObservableObject {
         guard !unfetched.isEmpty else { return }
         pitcherRecordsRequested.formUnion(unfetched)
         let postseason = !game.isRegularSeason
+        // A balldontlie game's start (a Retrosheet game's is midnight, and its rows carry none).
+        let gameStart: Date? = game.gamePk > 0 ? game.startDate : nil
         let triples = await withTaskGroup(
             of: (bdlId: Int, mlbam: Int, record: PitcherRecord)?.self,
         ) { group in
@@ -318,6 +320,7 @@ final class BoxScoreViewModel: ObservableObject {
                     let mlbam = player.player_id
                     let outer = try? await api.getPitcherRecordAtDate(
                         playerId: mlbam, gameDate: gameDate, postseason: postseason,
+                        gameStart: gameStart,
                     )
                     guard let record = outer ?? nil else { return nil }
                     return (bdlId, mlbam, record)
@@ -376,6 +379,8 @@ final class BoxScoreViewModel: ObservableObject {
         guard !unfetched.isEmpty else { return }
         batterStatsRequested.formUnion(unfetched)
         let postseason = !game.isRegularSeason
+        // A balldontlie game's start (a Retrosheet game's is midnight, and its rows carry none).
+        let gameStart: Date? = game.gamePk > 0 ? game.startDate : nil
         let pairs = await withTaskGroup(
             of: (Int, BatterStatsAtDate)?.self,
         ) { group in
@@ -385,6 +390,7 @@ final class BoxScoreViewModel: ObservableObject {
                     else { return nil }
                     let outer = try? await api.getBatterStatsAtDate(
                         playerId: player.player_id, gameDate: gameDate, postseason: postseason,
+                        gameStart: gameStart,
                     )
                     guard let stats = outer ?? nil else { return nil }
                     return (bdlId, stats)
