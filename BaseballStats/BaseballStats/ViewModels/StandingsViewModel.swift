@@ -186,6 +186,7 @@ final class StandingsViewModel: ObservableObject {
         guard selectedYear == Self.currentYear else {
             todayAdjustments = [:]
             adjustedGB = [:]
+            orderingPct = [:]       // this season's pinned order must not sort a past year's teams
             return
         }
 
@@ -320,7 +321,10 @@ final class StandingsViewModel: ObservableObject {
             default:   continue
             }
         }
-        let pinned = orderingPct
+        // The pinned order is THIS season's (today's results folded in), keyed by team code: applied
+        // to a past year it sorted, ranked and picked division leaders and wild cards from the
+        // current season's percentages beside that year's W-L (the pre-release audit, 2026-12-01).
+        let pinned = response?.year == Self.currentYear ? orderingPct : [:]
         for key in al.keys {
             al[key]?.sort { Self.standingsSort($0, $1, pinned) }
             // ⚠️ RANK IS RESTAMPED FROM POSITION, and this is where the two

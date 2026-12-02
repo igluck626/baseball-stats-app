@@ -33,8 +33,8 @@ struct LeaderboardRow: View {
         /// WAR — one decimal, no grouping. Career WAR max is ~165;
         /// season WAR under 13.
         case oneDecimal
-        /// IP — one decimal *with* grouping so career IP renders as
-        /// "7,356.0" rather than "7356.0".
+        /// IP — baseball notation with grouping: career IP "7,356.0", a season "200.2" (not the raw
+        /// decimal "200.7"). `StatNumber.innings`.
         case oneDecimalGrouped
         /// ERA / WHIP / FIP — two decimals, no grouping (range 0–10).
         case twoDecimal
@@ -198,7 +198,7 @@ struct LeaderboardRow: View {
         case .oneDecimal:
             return String(format: "%.1f", v)
         case .oneDecimalGrouped:
-            return v.formatted(.number.precision(.fractionLength(1)))
+            return StatNumber.innings(v)
         case .twoDecimal:
             return String(format: "%.2f", v)
         case .threeDecimal:

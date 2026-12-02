@@ -1016,7 +1016,7 @@ struct PlayerProfileScreen: View {
             let effective = makeEffectiveBatting(
                 overnight: stats,
                 recent: viewModel.recentBatting,
-                usesBDLDirectStats: viewModel.usesBDLDirectStats
+                usesBDLDirectStats: viewModel.usesBDLDirectBatting
             )
             currentSeasonGridCard(
                 title: "\(String(stats.season)) Season",
@@ -1072,7 +1072,7 @@ struct PlayerProfileScreen: View {
             let effective = makeEffectivePitching(
                 overnight: stats,
                 recent: viewModel.recentPitching,
-                usesBDLDirectStats: viewModel.usesBDLDirectStats
+                usesBDLDirectStats: viewModel.usesBDLDirectPitching
             )
             currentSeasonGridCard(
                 title: "\(String(stats.season)) Season",
@@ -3829,7 +3829,7 @@ private struct MultiYearSummarySheet: View {
                 local1(Double(agg.cg)  / n),
                 local1(Double(agg.sho) / n),
                 local1(Double(agg.sv)  / n),
-                local1(agg.ip / n),
+                StatNumber.innings(agg.ip / n),   // baseball notation, like every other IP
                 local1(Double(agg.h)   / n),
                 local1(agg.r.map { Double($0)   / n }),
                 local1(Double(agg.er)  / n),

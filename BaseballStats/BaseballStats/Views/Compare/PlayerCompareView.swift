@@ -1093,14 +1093,8 @@ struct PlayerCompareView: View {
             let rounded = Int(value.rounded())
             return Self.countFormatter.string(from: NSNumber(value: rounded)) ?? "\(rounded)"
         case .ip:
-            // One-decimal innings with a comma-grouped integer part
-            // (career IP can top 1,000 → "1,234.2").
-            let s = String(format: "%.1f", value)
-            let parts = s.split(separator: ".", maxSplits: 1)
-            let intVal = Int(parts[0]) ?? 0
-            let grouped = Self.countFormatter.string(from: NSNumber(value: intVal)) ?? String(parts[0])
-            let frac = parts.count > 1 ? parts[1] : "0"
-            return "\(grouped).\(frac)"
+            // Innings in baseball notation ("3,261.1"), the profile's rule — the sum is decimal thirds.
+            return StatNumber.innings(value)
         case .dec1:
             return String(format: "%.1f", value)
         case .dec2:

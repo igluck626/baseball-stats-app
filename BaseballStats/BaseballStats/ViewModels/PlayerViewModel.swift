@@ -185,7 +185,14 @@ final class PlayerViewModel: ObservableObject {
     /// (`makeEffectiveBatting`/`makeEffectivePitching`) consults
     /// this flag to REPLACE the overnight stats with `recentBatting`
     /// / `recentPitching` rather than adding them on top.
-    @Published var usesBDLDirectStats: Bool = false
+    ///
+    /// ⚠️ ONE PER SIDE, AND PUBLISHED TOGETHER WITH THE LINES (`publishOverlay`). A single flag reset at the
+    /// top of every reload, while the previous run's full-season lines stayed published, made the card ADD
+    /// those season totals to the overnight ones for the length of the reload — HR 60 for a 30-homer
+    /// season — and for good if the reload then failed; and one flag for both sides showed a two-way
+    /// player's live pitching line as his whole pitching season (the pre-release audit, 2026-12-01).
+    @Published var usesBDLDirectBatting: Bool = false
+    @Published var usesBDLDirectPitching: Bool = false
     /// True iff at least one of the games whose stats were folded
     /// into the overlay is currently in-progress. Final-only
     /// overlays (today's already-completed game) don't flip this.
@@ -482,11 +489,21 @@ final class PlayerViewModel: ObservableObject {
     /// distinguished "the fix is not deployed" from "the fix does not work".
     static let diagMarker = "2026-09-04-statpath-1"
 
+    /// The overlay's lines and its per-side BDL-direct flags, set in one step so the card never sees
+    /// a flag that disagrees with the line it describes. nil lines clear the overlay.
+    private func publishOverlay(bat: BoxBattingLine?, pit: BoxPitchingLine?, directBat: Bool, directPit: Bool) {
+        recentBatting = bat
+        recentPitching = pit
+        usesBDLDirectBatting = bat != nil && directBat
+        usesBDLDirectPitching = pit != nil && directPit
+        if bat != nil || pit != nil { recentStatsLoaded = true }
+    }
+
     func loadRecentGameStats() async {
         guard !isRetired else { logStatExit("retired"); return }
-        // Reset the BDL-direct flag at the top of every call —
-        // it's recomputed below per the games-played comparison.
-        usesBDLDirectStats = false
+        // The BDL-direct choice is worked out below, per side, and published only together with
+        // the lines it describes (`publishOverlay`) — never reset ahead of them.
+        var directBat = false, directPit = false
         // BDL team id is the hop the team-scoped game query needs.
         // Falls back silently when the player's Lahman teamCode
         // isn't in the BDL map (extreme edge case — rebranded
@@ -494,6 +511,7 @@ final class PlayerViewModel: ObservableObject {
         guard let teamCode = player.teamCode,
               let bdlTeamId = lahmanToBDLTeamId[teamCode] else {
             logStatExit("no team code / not in the BDL map")
+            publishOverlay(bat: nil, pit: nil, directBat: false, directPit: false)
             return
         }
         let bdl = BallDontLieClient.shared
@@ -607,6 +625,7 @@ final class PlayerViewModel: ObservableObject {
             // is overlaid and the season line is whatever the base says.
             logStatExit("no eligible games", eligible: 0,
                         retriedYesterday: retriedYesterday)
+            publishOverlay(bat: nil, pit: nil, directBat: false, directPit: false)
             return
         }
         // BDL player id is the join key on the stats response. If
@@ -616,6 +635,7 @@ final class PlayerViewModel: ObservableObject {
         guard let bdlPlayerId = player.bdl_id else {
             logStatExit("no bdl_id", eligible: eligible.count,
                         retriedYesterday: retriedYesterday)
+            publishOverlay(bat: nil, pit: nil, directBat: false, directPit: false)
             return
         }
 
@@ -626,7 +646,7 @@ final class PlayerViewModel: ObservableObject {
         //   it yet).
         // • bdl_G  > db_G  → BDL has absorbed a final our nightly
         //   hasn't. Fetch BDL's full season totals and use them as
-        //   the displayed stats via the `usesBDLDirectStats` flag,
+        //   the displayed stats via the per-side `usesBDLDirect*` flags,
         //   so the user sees current numbers instead of stale DB.
         // • Otherwise → skip finals (would double-count) but keep
         //   live games. Two-way needs the rule satisfied on the
@@ -771,18 +791,19 @@ final class PlayerViewModel: ObservableObject {
                 // Live games (if any) will accumulate on top via
                 // the existing per-game add() loop — BDL's
                 // snapshot is post-final, today's live game is
-                // separate. `usesBDLDirectStats` tells the
+                // separate. The per-side `usesBDLDirect*` flags tell the
                 // renderer to REPLACE the overnight stats rather
                 // than add to them.
                 if let db = dbBattingG, let bdl = bdlBattingG, bdl > db {
                     totalBat = bdlSeason.toBattingLine()
                     sawBat = true
+                    directBat = true
                 }
                 if let db = dbPitchingG, let bdl = bdlPitchingG, bdl > db {
                     totalPit = bdlSeason.toPitchingLine()
                     sawPit = true
+                    directPit = true
                 }
-                usesBDLDirectStats = true
             }
             // ⚠️ BOUND THE FINALS TO WHAT THE COUNT SAYS IS MISSING, and
             // dedupe by game id.
@@ -823,10 +844,11 @@ final class PlayerViewModel: ObservableObject {
                         overlayWouldGive: "not taken (gate failed)",
                         bdlDirectWouldGive: diagBDLDirect)
                     if sawBat || sawPit {
-                        recentBatting    = sawBat ? totalBat : nil
-                        recentPitching   = sawPit ? totalPit : nil
-                        recentStatsLoaded = true
+                        publishOverlay(bat: sawBat ? totalBat : nil, pit: sawPit ? totalPit : nil,
+                                       directBat: directBat, directPit: directPit)
                         hasLiveGame      = false
+                    } else {
+                        publishOverlay(bat: nil, pit: nil, directBat: false, directPit: false)
                     }
                     return
                 }
@@ -893,10 +915,12 @@ final class PlayerViewModel: ObservableObject {
             eligible: eligible, retriedYesterday: retriedYesterday,
             overlayWouldGive: overlaySummary,
             bdlDirectWouldGive: diagBDLDirect)
-        guard sawBat || sawPit else { return }
-        recentBatting    = sawBat ? totalBat : nil
-        recentPitching   = sawPit ? totalPit : nil
-        recentStatsLoaded = true
+        guard sawBat || sawPit else {
+            publishOverlay(bat: nil, pit: nil, directBat: false, directPit: false)
+            return
+        }
+        publishOverlay(bat: sawBat ? totalBat : nil, pit: sawPit ? totalPit : nil,
+                       directBat: directBat, directPit: directPit)
         hasLiveGame      = anyLive
     }
 
@@ -1167,7 +1191,7 @@ final class PlayerViewModel: ObservableObject {
 extension BDLSeasonStat {
     /// Convert BDL's season totals to a `BoxBattingLine` carrying
     /// the FULL season counts (not a delta). Used by the
-    /// `usesBDLDirectStats` path when BDL is ahead of the DB and
+    /// `usesBDLDirect*` path when BDL is ahead of the DB and
     /// the renderer needs to replace overnight stats. BDL doesn't
     /// ship HBP / SF; they're left at 0 and marked unknown, so PA and any
     /// rate the merge would build on them show "—".

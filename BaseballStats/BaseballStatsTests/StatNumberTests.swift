@@ -45,3 +45,21 @@ struct StatNumberTests {
         #expect(formatLeaderValue(0.3, stat: "AVG") == ".300")
     }
 }
+
+/// Innings everywhere in baseball notation (Isaac, 2026-12-01): Compare and the Leaders tab printed the raw decimal
+/// ("200.7") beside a profile's "200.2".
+@Suite struct InningsNotationTests {
+    @Test func decimalThirdsReadAsBaseballInnings() {
+        #expect(StatNumber.innings(200.667) == "200.2")
+        #expect(StatNumber.innings(200.333) == "200.1")
+        #expect(StatNumber.innings(3261.333) == "3,261.1")
+        #expect(StatNumber.innings(7356) == "7,356.0")
+        #expect(StatNumber.innings(99.9999) == "100.0")       // float noise is a whole inning, not 99.2
+        #expect(StatNumber.innings(nil) == "—")
+    }
+
+    @Test func theLeadersTabUsesIt() {
+        #expect(LeaderboardRow.formatted(200.667, as: LeaderboardRow.valueFormat(for: "IP")) == "200.2")
+        #expect(LeaderboardRow.formatted(7356.0, as: .oneDecimalGrouped) == "7,356.0")
+    }
+}
