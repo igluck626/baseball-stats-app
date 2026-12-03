@@ -42,6 +42,21 @@ struct BaseRunnerView: View {
             base(filled: first,  side: d).offset(x: d * 0.32)
         }
         .frame(width: size, height: size)
+        // VoiceOver read nothing here, so who was on base was visible only as filled squares
+        // (pre-release audit, 2026-12-01).
+        .accessibilityElement()
+        .accessibilityLabel(Self.spokenDescription(first: first, second: second, third: third))
+    }
+
+    /// "Bases empty", "Runner on second", "Runners on first and third", "Bases loaded".
+    nonisolated static func spokenDescription(first: Bool, second: Bool, third: Bool) -> String {
+        let on = [(first, "first"), (second, "second"), (third, "third")].filter(\.0).map(\.1)
+        switch on.count {
+        case 0:  return "Bases empty"
+        case 3:  return "Bases loaded"
+        case 1:  return "Runner on \(on[0])"
+        default: return "Runners on \(on[0]) and \(on[1])"
+        }
     }
 
     private func base(filled: Bool, side: CGFloat) -> some View {

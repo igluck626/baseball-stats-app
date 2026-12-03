@@ -361,6 +361,15 @@ final class ScoresViewModel: ObservableObject {
     /// (`selectedDate`) or a moment within the day (`Date()`); an exact-equality
     /// test would silently discard the latter, which is a trap rather than a
     /// guard.
+    /// Yesterday or later (the device's calendar): a slate whose games may still be in progress or
+    /// waiting on a final. Anything older is settled, so the 90-second refresh skips it.
+    nonisolated static func canStillChange(_ date: Date, now: Date = Date(),
+                                           calendar: Calendar = .current) -> Bool {
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))
+        else { return true }
+        return date >= yesterday
+    }
+
     private func isStillCurrent(_ date: Date) -> Bool {
         Calendar.current.isDate(date, inSameDayAs: selectedDate)
     }
@@ -495,6 +504,8 @@ final class ScoresViewModel: ObservableObject {
         }
         do {
             let standings = try await bdl.getStandings(season: year, bypassCache: true)
+            // A date change during the call (to another season) must not get this season's ranks.
+            guard isStillCurrent(date) else { return }
             self.teamStandings = Self.standingsByBDLTeamId(standings)
             NotificationCenter.default.post(name: .standingsShouldRefresh, object: nil)
         } catch {
@@ -685,6 +696,10 @@ struct ScoresView: View {
             every: RefreshCadence.slate,
             isActive: navigation.shouldPoll(on: .scores),
         ) {
+            // Only a slate that can still change: yesterday's late games may still be finishing, but a
+            // 2019 slate re-read every 90 s spent two balldontlie calls and a standings call on the shared
+            // key for nothing (pre-release audit, 2026-12-01). Pull to refresh still works on any date.
+            guard ScoresViewModel.canStillChange(vm.selectedDate) else { return }
             await vm.refresh(clearingCache: false)
         }
         // Drive the SHARED LiveGameStore list loop from the Scores tab's
@@ -1348,6 +1363,14 @@ private struct FinalGameCard: View {
                         isExpanded.toggle()
                     }
                 }
+                // A plain tap gesture is invisible to VoiceOver — no button, no hint — and expanding is the
+                // only way from Scores to a finished game's box score (pre-release audit, 2026-12-01). One
+                // element: the teams and score read together, announced as a button that expands.
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                .accessibilityHint(isExpanded ? "Hides the game summary"
+                                              : "Shows the game summary and a link to the box score")
             if isExpanded {
                 // The linescore is no longer suppressed by era. It was, on the
                 // grounds that no game-log table carries per-inning runs —

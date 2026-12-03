@@ -255,7 +255,7 @@ final class BoxScoreViewModel: ObservableObject {
     /// FINAL. `load()` can't be reused (its `guard game.phase != .live` — and
     /// `game` is now `.final` — would short-circuit).
     func completeFinalize() async {
-        async let boxTask   = loadBoxScore()
+        async let boxTask   = loadBoxScore(keepOnFailure: true)
         async let playsTask = loadPlays()
         _ = await boxTask
         _ = await playsTask
@@ -491,7 +491,10 @@ final class BoxScoreViewModel: ObservableObject {
         }
     }
 
-    private func loadBoxScore() async {
+    /// - Parameter keepOnFailure: leave the tables already on screen when the stats request fails.
+    ///   Set by the end-of-game reload: at the final out, a failed request used to swap the live box
+    ///   score the user was watching for an error message (pre-release audit, 2026-12-01).
+    private func loadBoxScore(keepOnFailure: Bool = false) async {
         // Lineup and stats fetched in parallel via `async let` so a
         // slow lineup doesn't extend total latency. Lineup is
         // best-effort: `try?` collapses any failure to an empty
@@ -524,6 +527,7 @@ final class BoxScoreViewModel: ObservableObject {
         do {
             stats = try await statsTask
         } catch {
+            if keepOnFailure && boxScore != nil { return }
             self.error = error.localizedDescription
             boxScore = nil
             return
