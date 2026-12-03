@@ -13,8 +13,26 @@ if _DATABASE_URL.startswith("postgres://"):
 _engine = None
 _SessionFactory = None
 
+# ⚠️ NO PARALLEL QUERY ON OUR CONNECTIONS. Postgres gives a parallel query's workers a scratch area in the
+# database machine's shared memory, which is small there: several heavy career-leaderboard queries at once
+# (right after a deploy, caches cold) filled it, and requests failed with "could not resize shared memory
+# segment ... No space left on device" (2026-12-02, after the 1ff1021 deploy). Measured the same day on the
+# live database: career top-100 leaderboards ran no slower without it. Applies to the server's requests and
+# everything else that uses this engine; the WAR / OPS+ processes open their own connections.
+#
+# ⚠️ ADDED TO PGOPTIONS, NEVER IN PLACE OF IT. libpq's `options` replaces the environment's PGOPTIONS, and
+# PGOPTIONS='-c default_transaction_read_only=on' is the read-only guard on every local check against
+# production; replacing it would silently make those checks writable.
+_NO_PARALLEL = "-c max_parallel_workers_per_gather=0"
+
+
+def _connect_options() -> str:
+    return f"{os.environ.get('PGOPTIONS', '').strip()} {_NO_PARALLEL}".strip()
+
+
 if _DATABASE_URL:
-    _engine = create_engine(_DATABASE_URL, pool_pre_ping=True)
+    _engine = create_engine(_DATABASE_URL, pool_pre_ping=True,
+                            connect_args={"options": _connect_options()})
     _SessionFactory = sessionmaker(bind=_engine)
 
 
