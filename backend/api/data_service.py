@@ -43,7 +43,7 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 # or backend/api (local venv).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sqlalchemy import and_, case, func, or_, text as _sa_text
+from sqlalchemy import BigInteger, and_, case, cast, func, or_, text as _sa_text
 from sqlalchemy.orm import aliased
 
 from database import connection, crud
@@ -7273,6 +7273,7 @@ def _ranked_unique_seasons(
     min_pa: int, min_ip: float, limit: int,
     year_from: Optional[int] = None,
     year_to: Optional[int] = None,
+    exclude=(),
 ):
     """Run a leaderboard query that's structurally guaranteed to return
     at most one row per (player_id, year).
@@ -7332,6 +7333,8 @@ def _ranked_unique_seasons(
         clause = _team_filter_clause(table, team)
         if clause is not None:
             inner = inner.filter(clause)
+    if exclude:     # traded seasons a filtered board ranks by club instead (club_boards)
+        inner = inner.filter(_season_key_not_in(table, exclude))
     if eligibility == "PA":
         inner = inner.filter(table.PA.isnot(None), table.PA >= min_pa)
     elif eligibility == "IP":
@@ -7367,7 +7370,8 @@ def _ranked_unique_seasons(
 _WAR_PART = {"WAR": "war", "oWAR": "off", "dWAR": "def"}
 
 
-def _ranked_war_seasons(*, db, table, year, league, team, limit, year_from=None, year_to=None, part="war"):
+def _ranked_war_seasons(*, db, table, year, league, team, limit, year_from=None, year_to=None, part="war",
+                        exclude=()):
     """Top single seasons by our WAR (war_source active): [(season row, war)], best first, ties to player_id then
     year. Same filters as _ranked_unique_seasons; the season tables and war_seasons are both one row per
     (player_id, year[, role]), so the join cannot repeat a season (the dedupe below is the same safety net)."""
@@ -7387,6 +7391,8 @@ def _ranked_war_seasons(*, db, table, year, league, team, limit, year_from=None,
         clause = _team_filter_clause(table, team)
         if clause is not None:
             q = q.filter(clause)
+    if exclude:
+        q = q.filter(_season_key_not_in(table, exclude))
     got = q.order_by(v.desc(), table.player_id, table.year).limit(max(limit * 2, 50)).all()
     seen, out = set(), []
     for row, war in got:
@@ -7396,6 +7402,84 @@ def _ranked_war_seasons(*, db, table, year, league, team, limit, year_from=None,
         if len(out) >= limit:
             break
     return out
+
+
+def _season_key_not_in(table, keys):
+    """WHERE (player_id, year) is not one of `keys`, as ONE number per season (player_id * 10000 + year):
+    Postgres hashes a list of plain numbers, but compares (a, b) pairs one by one — 10 s for the
+    all-time AL board's 1,279 traded seasons, against well under one for the number list."""
+    return (cast(table.player_id, BigInteger) * 10000 + table.year).notin_(
+        sorted(int(p) * 10000 + int(y) for p, y in keys))
+
+
+def _season_row_matches(row, team: Optional[str], league: Optional[str]) -> bool:
+    """Whether a season row (a mapping with team / league) passes a board's SQL filter — the
+    Python twin of the league filter + _team_filter_clause."""
+    if league and row.get("league") != league:
+        return False
+    if team:
+        m = _TEAM_FILTER_MATCHERS.get(team) or {}
+        t = row.get("team")
+        if not (t in (m.get("codes") or []) or t in (m.get("cities") or [])
+                or (t, row.get("league")) in set(m.get("city_league") or [])):
+            return False
+    return True
+
+
+def _club_plan(db, *, stat, is_batter, team, league, year_from, year_to):
+    """club_boards.plan for a filtered board: (traded season rows to leave out of the SQL, club lines).
+    An unfiltered board has nothing to split — it never touches club_boards."""
+    if not team and not league:
+        return set(), []
+    import club_boards
+    return club_boards.plan(
+        db, "bat" if is_batter else "pit", stat=stat, team=team, league=league,
+        year_from=year_from, year_to=year_to, matchers=_TEAM_FILTER_MATCHERS,
+        season_matches=lambda r: _season_row_matches(r, team, league))
+
+
+def _merge_club_lines(ranked, lines, *, stat, is_batter, direction, eligibility, min_pa, min_ip, limit):
+    """The SQL's top seasons plus the qualifying club lines, re-ranked: [(season row | None, value, line | None)]
+    best first, ties to player_id then year (as everywhere)."""
+    import club_boards
+    role = "bat" if is_batter else "pit"
+    merged = [(row, val, None) for row, val in ranked]
+    for ln in lines:
+        if not club_boards.qualifies(ln, role, eligibility, min_pa, min_ip):
+            continue
+        v = club_boards.value(ln, role, stat)
+        if v is not None:
+            merged.append((None, v, ln))
+
+    def key(e):
+        pid, yr = (e[0].player_id, e[0].year) if e[0] is not None else (e[2]["player_id"], e[2]["year"])
+        return (pid, yr)
+    merged.sort(key=key)
+    merged.sort(key=lambda e: float(e[1]), reverse=(direction != "asc"))
+    return merged[:limit]
+
+
+def _ranked_leader_rows(db, merged, is_batter):
+    """Leader dicts for merged entries — a club line shows its club."""
+    leaders = []
+    for rank, (season_row, value, line) in enumerate(merged, start=1):
+        pid = season_row.player_id if season_row is not None else line["player_id"]
+        player_row = _resolve_player_row(db, pid, is_batter)
+        if player_row is None:
+            continue
+        team, lg = (season_row.team, season_row.league) if season_row is not None else (line["team"], line["league"])
+        leaders.append({
+            "rank":   rank,
+            "value":  value,
+            "year":   season_row.year if season_row is not None else line["year"],
+            "player": _player_payload(
+                player_row, db,
+                current_team=team,
+                team_code=_resolve_team_code(team, lg),
+                is_pitcher=not is_batter,
+            ),
+        })
+    return leaders
 
 
 def _leaderboard_season(
@@ -7419,36 +7503,25 @@ def _leaderboard_season(
         # season PA on the row tagged with this franchise. Counting stats
         # (eligibility None) ignore this value entirely.
         min_pa, min_ip = _qualifier_thresholds(db, year)
+        # A traded season on a team / league board: ranked by club, never whole (club_boards).
+        drop, lines = _club_plan(db, stat=stat, is_batter=is_batter, team=team, league=league,
+                                 year_from=year, year_to=year)
 
         if stat in _WAR_PART and war_source.active_version():
             ranked = _ranked_war_seasons(db=db, table=table, year=year, league=league, team=team, limit=limit,
-                                         part=_WAR_PART[stat])
+                                         part=_WAR_PART[stat], exclude=drop)
         else:
             rows = _ranked_unique_seasons(
                 db=db, table=table, column=column, direction=direction,
                 year=year, eligibility=eligibility,
                 league=league, team=team,
-                min_pa=min_pa, min_ip=min_ip, limit=limit,
+                min_pa=min_pa, min_ip=min_ip, limit=limit, exclude=drop,
             )
             ranked = [(r, getattr(r, column_name)) for r in rows]
 
-        leaders = []
-        for rank, (season_row, value) in enumerate(ranked, start=1):
-            player_row = _resolve_player_row(db, season_row.player_id, is_batter)
-            if player_row is None:
-                continue
-            team_code = _resolve_team_code(season_row.team, season_row.league)
-            leaders.append({
-                "rank":   rank,
-                "value":  value,
-                "year":   season_row.year,
-                "player": _player_payload(
-                    player_row, db,
-                    current_team=season_row.team,
-                    team_code=team_code,
-                    is_pitcher=not is_batter,
-                ),
-            })
+        merged = _merge_club_lines(ranked, lines, stat=stat, is_batter=is_batter, direction=direction,
+                                   eligibility=eligibility, min_pa=min_pa, min_ip=min_ip, limit=limit)
+        leaders = _ranked_leader_rows(db, merged, is_batter)
 
     return {
         "stat":        stat,
@@ -7489,36 +7562,25 @@ def _leaderboard_all_time(
     min_ip = _ALL_TIME_MIN_IP
 
     with connection.get_session() as db:
+        drop, lines = _club_plan(db, stat=stat, is_batter=is_batter, team=team, league=league,
+                                 year_from=year_from, year_to=year_to)
         if stat in _WAR_PART and war_source.active_version():
             ranked = _ranked_war_seasons(db=db, table=table, year=None, league=league, team=team, limit=limit,
-                                         year_from=year_from, year_to=year_to, part=_WAR_PART[stat])
+                                         year_from=year_from, year_to=year_to, part=_WAR_PART[stat],
+                                         exclude=drop)
         else:
             rows = _ranked_unique_seasons(
                 db=db, table=table, column=column, direction=direction,
                 year=None, eligibility=eligibility,
                 league=league, team=team,
                 min_pa=min_pa, min_ip=min_ip, limit=limit,
-                year_from=year_from, year_to=year_to,
+                year_from=year_from, year_to=year_to, exclude=drop,
             )
             ranked = [(r, getattr(r, column_name)) for r in rows]
 
-        leaders = []
-        for rank, (season_row, value) in enumerate(ranked, start=1):
-            player_row = _resolve_player_row(db, season_row.player_id, is_batter)
-            if player_row is None:
-                continue
-            team_code = _resolve_team_code(season_row.team, season_row.league)
-            leaders.append({
-                "rank":   rank,
-                "value":  value,
-                "year":   season_row.year,
-                "player": _player_payload(
-                    player_row, db,
-                    current_team=season_row.team,
-                    team_code=team_code,
-                    is_pitcher=not is_batter,
-                ),
-            })
+        merged = _merge_club_lines(ranked, lines, stat=stat, is_batter=is_batter, direction=direction,
+                                   eligibility=eligibility, min_pa=min_pa, min_ip=min_ip, limit=limit)
+        leaders = _ranked_leader_rows(db, merged, is_batter)
 
     return {
         "stat":        stat,
@@ -7699,10 +7761,16 @@ def _leaderboard_career(
                 func.max(_PitcherSeason.year).label("last_year"),
             ]
 
+        # A traded season on a team / league board counts only its clubs inside the filter (club_boards).
+        drop, lines = _club_plan(db, stat=stat, is_batter=is_batter, team=team, league=league,
+                                 year_from=year_from, year_to=year_to)
+
         agg_q = db.query(*agg_columns).select_from(table)
         if war_source.active_version():                  # 1:1 outer join: every other sum is unchanged
             agg_q = agg_q.outerjoin(_WarSeason, war_source.join_on(table))
         agg_q = agg_q.group_by(table.player_id)
+        if drop:
+            agg_q = agg_q.filter(_season_key_not_in(table, drop))
         if league:
             agg_q = agg_q.filter(table.league == league)
         if team:
@@ -7718,12 +7786,17 @@ def _leaderboard_career(
         if year_to is not None:
             agg_q = agg_q.filter(table.year <= year_to)
         agg_rows = agg_q.all()
+        unknown: set = set()
+        if lines:
+            agg_rows, unknown = _add_club_lines_to_careers(agg_rows, lines, stat=stat, is_batter=is_batter)
 
         # Compute the requested stat per row, drop ineligible ones,
         # then sort + take top N. Done in Python so the rate formulas
         # stay obvious and we don't need to push them into SQL.
         valued = []
         for r in agg_rows:
+            if r.player_id in unknown:
+                continue                  # a club line he needs for this stat isn't known
             value = _career_value(r, stat, is_batter)
             if value is None:
                 continue
@@ -7752,9 +7825,9 @@ def _leaderboard_career(
             player_row = _resolve_player_row(db, agg_row.player_id, is_batter)
             if player_row is None:
                 continue
-            last_team, last_team_league = _last_season_team(
+            last_team, last_team_league = (getattr(agg_row, "last_club", None) or _last_season_team(
                 db, agg_row.player_id, agg_row.last_year, is_batter,
-            )
+            ))
             team_code = _resolve_team_code(last_team, last_team_league)
             leaders.append({
                 "rank":   rank,
@@ -7781,6 +7854,63 @@ def _leaderboard_career(
         "min_ip":      min_ip if not is_batter else None,
         "leaders":     leaders,
     }
+
+
+# The career aggregate's columns and the club-line parts they sum (club_boards; IP in outs there).
+_CAREER_LINE_PARTS_BAT = {"HR": "HR", "RBI": "RBI", "H": "H", "R": "R", "SB": "SB", "BB": "BB", "SO": "SO",
+                          "PA": "PA", "AB": "AB", "doubles": "doubles", "triples": "triples",
+                          "HBP": "HBP", "SF": "SF", "IBB": "IBB"}
+_CAREER_LINE_PARTS_PIT = {"SO": "SO", "W": "W", "SV": "SV", "IP": "IP", "H": "H", "BB": "BB", "HR": "HR",
+                          "CG": "CG", "SHO": "SHO", "ER": "ER", "HBP": "HBP"}
+# What each career stat reads off the aggregate — a club line missing one of these can't count.
+_CAREER_NEEDS = {
+    "AVG": ("AB", "H"), "OBP": ("AB", "H", "BB", "HBP", "SF"),
+    "SLG": ("AB", "H", "doubles", "triples", "HR"), "ISO": ("AB", "H", "doubles", "triples", "HR"),
+    "OPS": ("AB", "H", "doubles", "triples", "HR", "BB", "HBP", "SF"),
+    "K%": ("PA", "SO"), "BB%": ("PA", "BB"),
+    "wOBA": ("AB", "H", "doubles", "triples", "HR", "BB", "IBB", "HBP", "SF"),
+    "2B": ("doubles",), "3B": ("triples",),
+    "ERA": ("IP", "ER"), "WHIP": ("IP", "BB", "H"), "FIP": ("IP", "HR", "BB", "HBP", "SO"),
+}
+
+
+def _add_club_lines_to_careers(agg_rows, lines, *, stat, is_batter):
+    """Add club lines (traded seasons inside a team / league filter) into the career aggregates.
+    Returns (rows, players whose total for `stat` can't be known). A player can come from lines
+    alone (every season he had with the club was a traded one). A line whose PA isn't verified adds
+    its known plate appearances (AB + BB + HBP + SH + SF) — a floor, fine for the qualifier; a stat
+    that needs the exact PA treats him as unknown."""
+    import types
+    parts_map = _CAREER_LINE_PARTS_BAT if is_batter else _CAREER_LINE_PARTS_PIT
+    needs = _CAREER_NEEDS.get(stat, (stat,))
+    by_pid = {r.player_id: types.SimpleNamespace(**r._asdict()) for r in agg_rows}
+    unknown: set = set()
+    for ln in sorted(lines, key=lambda l: l["year"]):
+        pid = ln["player_id"]
+        ns = by_pid.get(pid)
+        if ns is None:
+            ns = types.SimpleNamespace(player_id=pid, last_year=None,
+                                       **{c: 0 for c in parts_map}, WAR=None, oWAR=None, dWAR=None)
+            by_pid[pid] = ns
+        p = ln["parts"]
+        if any(p.get(parts_map.get(c, c)) is None for c in needs if c in parts_map):
+            unknown.add(pid)
+        for col, part in parts_map.items():
+            v = p.get(part)
+            if col == "PA" and v is None:
+                v = ln["pa_floor"]
+            if col == "IP" and v is not None:
+                v = v / 3.0
+            cur = getattr(ns, col, None)
+            if v is None:
+                continue
+            if col == "PA" and cur is None:
+                continue                  # his career PA is already unknown (_career_sum_known)
+            setattr(ns, col, (cur or 0) + v)
+        if ns.last_year is None or ln["year"] >= ns.last_year:
+            ns.last_year = ln["year"]
+            ns.last_club = (ln["team"], ln["league"])
+    return list(by_pid.values()), unknown
 
 
 def _career_value(agg, stat: str, is_batter: bool) -> Optional[float]:
