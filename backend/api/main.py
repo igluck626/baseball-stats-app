@@ -5104,7 +5104,7 @@ def _judged_lahman_ids(mlbam: int) -> list[str]:
 def _lahman_batting_seasons_for_playerid(lahman_id: str) -> list[dict]:
     by_year: dict[int, dict] = {}
     with open(lahman_load.BATTING_CSV, newline="", encoding="utf-8-sig") as fh:
-        for row in csv.DictReader(fh):
+        for row in lahman_load.season_rows(fh):
             if row.get("playerID") != lahman_id:
                 continue
             year  = int(row["yearID"])
@@ -5177,7 +5177,7 @@ def _lahman_batting_seasons_for_playerid(lahman_id: str) -> list[dict]:
 def _lahman_pitching_seasons_for_playerid(lahman_id: str) -> list[dict]:
     by_year: dict[int, dict] = {}
     with open(lahman_load.PITCHING_CSV, newline="", encoding="utf-8-sig") as fh:
-        for row in csv.DictReader(fh):
+        for row in lahman_load.season_rows(fh):
             if row.get("playerID") != lahman_id:
                 continue
             year  = int(row["yearID"])

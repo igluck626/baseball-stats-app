@@ -480,11 +480,30 @@ def _pitching_derived(ipouts: float, h: float, hr: float, bb: float, hbp: float,
 # with one team. A traded player has multiple stints in one year. We sum
 # counting stats across stints and use the LAST stint's team/league.
 
+# The leagues Lahman's AL/NL-family rows carry. Everything else in the files is a Negro
+# Leagues code (NNL, NN2, NAL, ECL, ...).
+_AL_NL_FAMILY = {"NA", "NL", "AA", "UA", "PL", "AL", "FL"}
+
+
+def season_rows(fh) -> list[dict]:
+    """The Batting.csv / Pitching.csv rows to add up into season rows.
+
+    ⚠️ A season row carries ONE league, so its counts must come from one league. Lahman
+    lists a player's Negro Leagues games and his AL/NL games of the same year as stints of
+    one season: added together, Larry Doby's 1947 Cleveland row read .308 with 8 HR (he hit
+    .156 with none for Cleveland; the rest was Newark). When a year has AL/NL-family stints,
+    only those count. Every other year is unchanged."""
+    rows = list(csv.DictReader(fh))
+    al_nl = {(r["playerID"], r["yearID"]) for r in rows if r["lgID"] in _AL_NL_FAMILY}
+    return [r for r in rows
+            if r["lgID"] in _AL_NL_FAMILY or (r["playerID"], r["yearID"]) not in al_nl]
+
+
 def _read_batting_aggregated() -> dict[tuple[str, int], dict]:
     """Returns {(playerID, yearID): aggregated_stats_dict} for years < CUTOFF_YEAR."""
     by_key: dict[tuple[str, int], dict] = {}
     with open(BATTING_CSV, newline="", encoding="utf-8-sig") as fh:
-        for row in csv.DictReader(fh):
+        for row in season_rows(fh):
             year = int(row["yearID"])
             if year >= CUTOFF_YEAR:
                 continue
@@ -533,7 +552,7 @@ def _read_pitching_aggregated() -> dict[tuple[str, int], dict]:
     """Returns {(playerID, yearID): aggregated_stats_dict} for years < CUTOFF_YEAR."""
     by_key: dict[tuple[str, int], dict] = {}
     with open(PITCHING_CSV, newline="", encoding="utf-8-sig") as fh:
-        for row in csv.DictReader(fh):
+        for row in season_rows(fh):
             year = int(row["yearID"])
             if year >= CUTOFF_YEAR:
                 continue
