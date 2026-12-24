@@ -60,7 +60,10 @@ else:
     diffs = golden.compare(golden.summary(r2), json.load(open(os.path.join(HERE, 'fixtures', 'war_v2_golden.json'))))
     check('matches tests/fixtures/war_v2_golden.json', not diffs, diffs[:8])
     check('same seasons as v1 (hitters and pitchers)', set(r1['hit']) == set(r2['hit']) and set(r1['pit']) == set(r2['pit']))
-    moved = [k for k in r1['hit'] if r1['hit'][k] != r2['hit'][k]]
+    # to 1e-9, not exactly: Postgres may return rows in another order when other scans are running, and the sums then
+    # round differently in the 14th decimal (seen 2026-12-24 with the suite run in parallel)
+    same = lambda a, b: a == b or (isinstance(a, float) and isinstance(b, float) and abs(a - b) < 1e-9)
+    moved = [k for k in r1['hit'] if any(not same(r1['hit'][k][f], r2['hit'][k][f]) for f in r1['hit'][k])]
     check('every hitter season is identical in v1 and v2', not moved, moved[:5])
     pw = defaultdict(float)
     for (p, y), v in r2['pit'].items():

@@ -22,7 +22,7 @@ Steps
      rows of this version; INSERT the new ones; read back equal to what was submitted; every other row (other years,
      other versions) unchanged by count and content hash; commit. Then read back again on a fresh connection.
 
-The version written is the settings file's (war/params/war_params_v2.json → 'v2'); v1 stays frozen at its 2026 rows.
+The version written is the settings file's (war/params/war_params_v3.json → 'v3'); v1 and v2 stay frozen at their 2026 rows.
 """
 import argparse
 import datetime as dt
@@ -163,7 +163,7 @@ def input_hash(inputs):
 
 
 def to_rows(res, season, version, params_sha, run_id, computed_at):
-    """compute()'s result for `season` as war_seasons rows (the same mapping as the v1/v2 loads' build_plan.py)."""
+    """compute()'s result for `season` as war_seasons rows (the same mapping as the v1/v2/v3 loads' build_plan.py)."""
     rows = []
     num = lambda x: None if x is None else float(x)
     for (pid, y), v in res['hit'].items():

@@ -1,4 +1,4 @@
-# Our WAR (versions 1 and 2)
+# Our WAR (versions 1 to 3)
 
 This package computes wins above replacement from our own data. It holds the calculation, its frozen settings and the
 scripts that build its inputs. It never reads the stored Baseball-Reference WAR columns, and
@@ -22,8 +22,17 @@ Known limits.
   and from 84% to 96% (1950–2009); modern aces' careers land within about a win (Maddux, Pedro Martínez, Kershaw).
   The cost is in the heaviest pre-1920 workloads, which were already high and go higher (Alexander, Mathewson,
   Cy Young). Hitters are identical in both versions, and replacement credit is unchanged.
+- **v3** (`params/war_params_v3.json`, approved 2026-12-24): v2's formula and settings, unchanged, run again after
+  three corrections to the stored season lines. Plate appearances before 1974 or so were often too low (Retrosheet's
+  sum over only the games that recorded them; Lou Boudreau 1944 stored 346, official 681), and replacement credit is
+  per plate appearance; sacrifice hits became Lahman's; and four 1947 seasons (Doby, Willard Brown, Hank Thompson,
+  Bankhead) had Negro Leagues games added in. About 1,900 of 90,284 hitter seasons move by 0.1 wins or more, almost all
+  1910–1959; league totals don't move, and neither does 2026.
 
-`build_history.py` builds v2 by default (the version the app serves since 2026-11-20); `--version v1` builds v1. `tests/test_war_v2_package.py` checks that v2 is v1 plus exactly this change.
+`build_history.py` builds v3 by default (the version the app serves since 2026-12-24); `--version v1` or `v2` builds an
+older one. Run now, v1 and v2 also read the corrected lines, so they no longer reproduce their own stored seasons (which
+stay as they were written). `tests/test_war_v2_package.py` checks that v2 is v1 plus exactly its change, and
+`tests/test_war_v3_package.py` that v3 is v2's settings exactly.
 
 ## What it produces
 
@@ -48,7 +57,7 @@ or more.
 Wins above average come from comparing the runs a pitcher allowed with what an average pitcher would allow in the same
 parks, in the same league, behind the same defense. Three adjustments follow:
 
-- the result is converted to wins: v1 with a 50/50 blend of linear and Pythagorean wins, v2 at the runs per win of his own games (see Versions);
+- the result is converted to wins: v1 with a 50/50 blend of linear and Pythagorean wins, v2 and v3 at the runs per win of his own games (see Versions);
 - each league-season is re-centered so an average pitcher is worth 0;
 - for innings pitched in relief, the result is multiplied by (1 + entry leverage) ÷ 2.
 
@@ -74,7 +83,7 @@ parks, in the same league, behind the same defense. Three adjustments follow:
 | Fielding 1910–2025 | Total Zone-style play counting from Retrosheet: plays made vs chances, with hits charged to the responsible fielder, adjusted for park. Also uses the batter × pitcher out pattern, team hits saved on balls in play, arms, double plays and catchers' running game. Weights are held to sensible signs. Seasons from 2003 use the 1989–2002 weights (option B). Re-centered so each league-season sums to 0. | `fld_retro`, `center_fielding` |
 | Fielding, current season | The same idea from balldontlie: ball coordinates, totals, double plays and outfield throws from play text, and team hits saved. Calibrated to our own Total Zone values for 2015–2025, and centered per position. | `fld_bdl` |
 | Fielding without play-by-play | Season totals (putouts, assists, errors, double plays) compared with league per game. | `fld_totals` |
-| Pitchers | League runs allowed per 9 × park, plus a reliever adjustment, minus the defense behind him (the team's fielding runs, catchers included, shared by his balls in play). Team balls in play come from each pitcher's team-by-team lines (stints where they add up; Lahman before 1898). A blank runs-allowed falls back to earned runs. Impossibly low batters-faced counts (some 1901–07 rows) are replaced by 3 × innings + hits + walks + hit batsmen. Before 1910, team hits saved is added directly at half weight, because season-totals fielding doesn't carry it. | `reliever_ra9_shift`, `team_der_weight`, `pythag_blend` (v1), `pitcher_wins_model` + `dyn_rpw_add` + `dyn_rpw_mult` + `dyn_rpw_park_adjust` (v2), `center_pitcher_waa`, `pre1910_team_def_scale` |
+| Pitchers | League runs allowed per 9 × park, plus a reliever adjustment, minus the defense behind him (the team's fielding runs, catchers included, shared by his balls in play). Team balls in play come from each pitcher's team-by-team lines (stints where they add up; Lahman before 1898). A blank runs-allowed falls back to earned runs. Impossibly low batters-faced counts (some 1901–07 rows) are replaced by 3 × innings + hits + walks + hit batsmen. Before 1910, team hits saved is added directly at half weight, because season-totals fielding doesn't carry it. | `reliever_ra9_shift`, `team_der_weight`, `pythag_blend` (v1), `pitcher_wins_model` + `dyn_rpw_add` + `dyn_rpw_mult` + `dyn_rpw_park_adjust` (v2, v3), `center_pitcher_waa`, `pre1910_team_def_scale` |
 | Reliever leverage | Entry leverage index, from a win-expectancy table measured on Retrosheet and applied to balldontlie plays for the current season. | `reliever_leverage`, `start_to_relief_ip_ratio` |
 | Runs per win | 10 × √(runs per inning, both teams). | — |
 
