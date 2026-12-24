@@ -420,9 +420,14 @@ def _batting_derived(ab: float, h: float, doubles: float, triples: float, hr: fl
     bb_pct = bb / pa                                   if pa > 0 else None
     k_pct  = so / pa                                   if pa > 0 else None
 
-    woba_num = (0.69 * bb + 0.72 * hbp + 0.89 * h
+    # wOBA's standard weights: unintentional walks (BB - IBB) and SINGLES. Before 2026-12-04 this
+    # credited every walk and every hit at those weights on top of the extra-base ones (Judge 2024
+    # .626 instead of .482); data_service's formulas were always the standard ones.
+    ubb = bb - ibb
+    singles = h - doubles - triples - hr
+    woba_num = (0.69 * ubb + 0.72 * hbp + 0.89 * singles
                 + 1.27 * doubles + 1.62 * triples + 2.10 * hr)
-    woba_den = ab + bb - ibb + sf + hbp
+    woba_den = ab + ubb + sf + hbp
     woba = woba_num / woba_den                         if woba_den > 0 else None
 
     return {
