@@ -100,6 +100,28 @@ check("club rows that record nothing compare nothing, so they don't qualify",
       not L.adds_up(blank, s, L.CHECK["bat"]))
 check("a single club is not a split", L.choose("bat", s, r[:1], lh[:1])[0] is None)
 
+print("official plate appearances on Retrosheet's club rows (Jeff Heath 1946, real rows)")
+_h = dict(R=None, doubles=None, triples=None, HR=None, RBI=None, SB=None, CS=None, SO=None, IBB=None, GIDP=None, SF=None)
+heath = dict(_h, G=134, PA=558, AB=482, H=134, BB=73, HBP=1, SH=2)
+hr = [dict(_h, _team="WS1", _order=1, G=48, PA=149, AB=166, H=47, BB=36, HBP=0, SH=1),
+      dict(_h, _team="SLA", _order=2, G=86, PA=247, AB=316, H=87, BB=37, HBP=1, SH=1)]
+hl = [dict(r, PA=None) for r in hr]
+src, clubs = L.choose("bat", heath, hr, hl)
+check("clubs of 149 + 247 become 203 + 355, the season's 558",
+      src == "retrosheet" and [c["PA"] for c in clubs] == [203, 355] and "PA" in L.verified(clubs, heath, L.STORE["bat"]),
+      (src, [c["PA"] for c in clubs]))
+check("...and the rows passed in are not modified", [r["PA"] for r in hr] == [149, 247])
+src, clubs = L.choose("bat", dict(heath, PA=559), hr, hl)
+check("a season with catcher's interference (559) can't be split: PA is left out, the rest still stands",
+      src == "retrosheet" and "PA" not in L.verified(clubs, dict(heath, PA=559), L.STORE["bat"])
+      and "AB" in L.verified(clubs, dict(heath, PA=559), L.STORE["bat"]))
+check("sources that disagree on a club's walks: Retrosheet's rows are left alone",
+      L.with_official_pa(heath, hr, [dict(hl[0], BB=35), dict(hl[1], BB=38)]) is hr)
+check("sources that name different clubs: left alone",
+      L.with_official_pa(heath, hr, [hl[0], dict(hl[1], _team="CLE")]) is hr)
+ok_pa = [dict(hr[0], PA=203), dict(hr[1], PA=355)]
+check("club PA that already adds up is kept", [c["PA"] for c in L.with_official_pa(heath, ok_pa, hl)] == [203, 355])
+
 print("the stored rows")
 rows = [{"player_id": 2, "year": 1902, "stint_order": 1, "team": "BLA", "source": "lahman", "verified": "G|AB",
          **{c: None for c in L.STORE["bat"]}},

@@ -4243,85 +4243,17 @@ def admin_reset_player_season(
 
 
 @app.post("/admin/recalculate-pa")
-def admin_recalculate_pa(
-    season: int | None = Query(
-        None,
-        description="Completed season year to backfill PA for (the current season is refused).",
-    ),
-):
-    """Backfill plate appearances (PA) for `season`.
+def admin_recalculate_pa():
+    """Retired 2026-12-24: always refuses, writes nothing.
 
-    PA is absent from BDL's season + per-game payloads, so the nightly
-    never populated it — which silently excluded every active player
-    from the rate-stat leaderboards (the qualifier filters on
-    `PA >= min_pa`). This recomputes PA from the counting components:
-
-      1. `batting_gamelogs.PA` — set to AB + BB + HBP + SF for rows
-         that don't already carry a stored PA. (The BDL gamelog parser
-         now stores BDL's `plate_appearances` directly going forward;
-         this fills in the pre-existing NULL rows.)
-      2. `player_seasons.PA` — set to the sum of those per-game
-         components across the season.
-
-    Idempotent; safe to re-run. The component sum omits SH, so it's a
-    slight undercount vs true PA — but far better than the NULL it
-    replaces.
-
-    Column identifiers are double-quoted because the schema stores
-    them in their original mixed/upper case (Postgres folds unquoted
-    identifiers to lowercase — see `connection.py`)."""
-    if not connection.db_available():
-        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
-
-    # ⚠️ NEVER THE CURRENT SEASON. A NULL PA in a current-season game log
-    # means balldontlie didn't ship it, and the activity rule reads that as
-    # UNKNOWN ("—"), not as AB + BB + HBP + SF (which also omits SH). This
-    # endpoint would overwrite those markers with an undercount and write it
-    # into the season row. It is for completed seasons only.
-    if season is None or season >= data_service._current_year():
-        raise HTTPException(
-            status_code=409,
-            detail="recalculate-pa refuses the current season: its NULL PA cells mean "
-                   "'unknown' and must not be filled from components",
-        )
-
-    gamelog_sql = _sa_text(
-        """
-        UPDATE batting_gamelogs
-        SET "PA" = COALESCE("AB", 0) + COALESCE("BB", 0)
-                 + COALESCE("HBP", 0) + COALESCE("SF", 0)
-        WHERE season = :season AND "PA" IS NULL
-        """
+    It set a past season's PA to a game-log sum of AB + BB + HBP + SF, which leaves out sacrifice bunts and reads 0
+    for anyone whose game logs we don't hold. Stored season PA is now the official total (AB + BB + HBP + SF + SH plus
+    Retrosheet's catcher's interference and the like), so one call would have undone it. The route stays so an old
+    script gets an answer that says why."""
+    raise HTTPException(
+        status_code=410,
+        detail="recalculate-pa is retired: it would overwrite the official season PA with an undercount",
     )
-    season_sql = _sa_text(
-        """
-        UPDATE player_seasons
-        SET "PA" = (
-            SELECT COALESCE(SUM(
-                COALESCE("AB", 0) + COALESCE("BB", 0)
-                + COALESCE("HBP", 0) + COALESCE("SF", 0)
-            ), 0)
-            FROM batting_gamelogs
-            WHERE batting_gamelogs.player_id = player_seasons.player_id
-              AND batting_gamelogs.season    = player_seasons.year
-        )
-        WHERE year = :season
-        """
-    )
-
-    with connection.get_session() as db:
-        gl_result = db.execute(gamelog_sql, {"season": season})
-        ps_result = db.execute(season_sql, {"season": season})
-        db.commit()
-        gamelogs_updated = gl_result.rowcount
-        seasons_updated  = ps_result.rowcount
-
-    return {
-        "status":           "ok",
-        "season":           season,
-        "gamelogs_updated": int(gamelogs_updated) if gamelogs_updated is not None else None,
-        "seasons_updated":  int(seasons_updated) if seasons_updated is not None else None,
-    }
 
 
 @app.post("/admin/recalculate-batting-counting")

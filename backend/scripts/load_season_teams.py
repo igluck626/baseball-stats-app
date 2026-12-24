@@ -3,7 +3,8 @@
 for the player page's "2 Teams" row and the club rows under it.
 
 THE RULE (Isaac, 2026-10-16; see the per-team split rule in the notes):
-  1. Retrosheet's per-team rows, where they add up exactly to our season row;
+  1. Retrosheet's per-team rows, where they add up exactly to our season row (their PA and
+     SH taken from Lahman's club lines where Retrosheet's fall short: with_official_pa);
   2. otherwise Lahman's per-team rows, if THEY add up exactly;
   3. otherwise no breakdown (the season reads "2 Teams" alone).
 "Add up" compares only the columns that BOTH the season row and every club row
@@ -95,9 +96,40 @@ def verified(rows, season, cols):
     return [c for c in compared(rows, season, cols) if sum(r[c] for r in rows) == season[c]]
 
 
+def with_official_pa(season, retro_rows, lahman_rows):
+    """Retrosheet's club rows with plate appearances and sacrifices from Lahman's club lines, where that is safe.
+
+    The season row's PA and SH are the official ones (Lahman's; corrected 2026-12-24): Retrosheet's club PA leaves
+    out games whose plate appearances it never recorded, so on ~500 older traded seasons its clubs fall short of the
+    season. A club's PA is AB + BB + HBP + SF + SH, used only when both sources name the same clubs, agree on every
+    club's AB, BB and HBP, and the result adds up exactly to the season. Otherwise the rows come back unchanged."""
+    by = {r["_team"]: r for r in lahman_rows}
+    if (len(retro_rows) < 2 or len(by) != len(lahman_rows) or len(retro_rows) != len(by)
+            or {r["_team"] for r in retro_rows} != set(by)):
+        return retro_rows
+    if any((r.get(c) or 0) != (by[r["_team"]].get(c) or 0) for r in retro_rows for c in ("AB", "BB", "HBP")):
+        return retro_rows
+    new = {"SH": {t: r.get("SH") for t, r in by.items()},
+           "PA": {t: sum(r.get(c) or 0 for c in ("AB", "BB", "HBP", "SF", "SH")) for t, r in by.items()}}
+    out = [dict(r) for r in retro_rows]
+    for col, clubs in new.items():
+        have = [r.get(col) for r in retro_rows]
+        if season.get(col) is None or (None not in have and sum(have) == season[col]):
+            continue                         # nothing to add up to, or it already does
+        if None not in clubs.values() and sum(clubs.values()) == season[col]:
+            for r in out:
+                r[col] = clubs[r["_team"]]
+    return out
+
+
 def choose(role, season, retro_rows, lahman_rows):
     """('retrosheet' | 'lahman' | None, the club rows) for one traded season."""
+    if role == "bat":
+        retro_rows = with_official_pa(season, retro_rows, lahman_rows)
     if len(retro_rows) > 1 and adds_up(retro_rows, season, CHECK[role]):
+        return "retrosheet", retro_rows
+    # Everything but plate appearances adds up: keep the club rows, and PA stays unverified ("—").
+    if role == "bat" and len(retro_rows) > 1 and adds_up(retro_rows, season, [c for c in CHECK[role] if c != "PA"]):
         return "retrosheet", retro_rows
     if len(lahman_rows) > 1 and adds_up(lahman_rows, season, CHECK[role]):
         return "lahman", lahman_rows
@@ -153,7 +185,8 @@ def load_sources(cur, role, bridge=None):
         row.update(_team=r[2], _order=r[3], _source=r[4])
         stints[(r[0], r[1])].append(row)
     lahman = collections.defaultdict(list)
-    for r in csv.DictReader(open(os.path.join(LAHMAN, t["lahman"]))):
+    import lahman_load                       # season_rows: one league per season (Doby 1947 is Cleveland alone)
+    for r in lahman_load.season_rows(open(os.path.join(LAHMAN, t["lahman"]), encoding="utf-8-sig")):
         pid = bridge.get(r["playerID"])
         if pid is None or (pid, int(r["yearID"])) not in seasons:
             continue
