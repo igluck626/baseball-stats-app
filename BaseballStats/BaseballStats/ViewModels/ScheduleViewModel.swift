@@ -26,10 +26,13 @@ final class ScheduleViewModel: ObservableObject {
     @Published var didLoad: Bool = false
     @Published var error: String?
 
-    private let api: APIClient
+    /// The season on screen: this year's, or last season's until this year's games are listed.
+    @Published private(set) var seasonYear = Calendar.current.component(.year, from: Date())
 
-    init(api: APIClient = .shared) {
-        self.api = api
+    private let schedule: TeamScheduleProviding
+
+    init(schedule: TeamScheduleProviding = APIClient.shared) {
+        self.schedule = schedule
     }
 
     func load(bdlTeamId: Int) async {
@@ -39,8 +42,14 @@ final class ScheduleViewModel: ObservableObject {
         do {
             // Regular season only, as `getTeamSeasonGames` filtered it: the
             // record walk below depends on it (see `walkRecord`).
-            let bdlGames = try await api.getTeamSchedule(bdlTeamId: bdlTeamId, season: year).games
-                .filter { $0.isRegularSeason && !$0.hasPlaceholderTeam }
+            var bdlGames = try await regularSeason(bdlTeamId, year)
+            var shown = year
+            // From Jan 1 until the new schedule is listed the sheet was empty.
+            if bdlGames.isEmpty {
+                let last = try await regularSeason(bdlTeamId, year - 1)
+                if !last.isEmpty { bdlGames = last; shown = year - 1 }
+            }
+            self.seasonYear = shown
             let games = bdlGames
                 .map { $0.toGame() }
                 .sorted {
@@ -55,6 +64,11 @@ final class ScheduleViewModel: ObservableObject {
             self.gamesByMonth = []
         }
         isLoading = false
+    }
+
+    private func regularSeason(_ bdlTeamId: Int, _ season: Int) async throws -> [BDLGame] {
+        try await schedule.getTeamSchedule(bdlTeamId: bdlTeamId, season: season, fresh: false).games
+            .filter { $0.isRegularSeason && !$0.hasPlaceholderTeam }
     }
 
     /// Bucket games by their `(year, month)` in the user's local

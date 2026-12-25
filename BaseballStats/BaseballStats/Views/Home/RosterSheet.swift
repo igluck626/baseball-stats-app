@@ -68,7 +68,7 @@ struct RosterSheet: View {
     }
 
     private var seasonLabel: String {
-        "\(Calendar.current.component(.year, from: Date())) Roster"
+        "\(CurrentSeason.year) Roster"
     }
 
     /// Position-bucket order per mode. Hitters skip SP/RP; Pitchers

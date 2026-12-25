@@ -36,10 +36,6 @@ struct ScheduleSheet: View {
         TeamColors.color(for: favorite.lahmanCode) ?? .accentColor
     }
 
-    private var seasonYear: Int {
-        Calendar.current.component(.year, from: Date())
-    }
-
     var body: some View {
         NavigationStack(path: $path) {
             content
@@ -53,7 +49,7 @@ struct ScheduleSheet: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 8) {
                         TeamLogoView(team: favorite.teamInfo, size: 24)
-                        Text("\(String(seasonYear)) Schedule")
+                        Text("\(String(vm.seasonYear)) Schedule")
                             .font(.headline.weight(.semibold))
                     }
                 }

@@ -118,6 +118,29 @@ struct TeamScheduleTests {
         #expect(fake.seasons.count == 1)
     }
 
+    /// From Jan 1 to Opening Day the record is last season's; the first regular-season final
+    /// switches it, even when the app's "current season" hasn't caught up.
+    @Test func theRecordIsLastSeasonsUntilAGameThatCounts() throws {
+        let games = try schedule("team-schedule-col-2026.json").games
+        let spring = games.filter { !$0.isRegularSeason }
+        #expect(!spring.isEmpty)
+        #expect(HomeViewModel.recordSeason(calendarYear: 2027, games: [], current: 2026) == 2026)
+        #expect(HomeViewModel.recordSeason(calendarYear: 2027, games: spring, current: 2026) == 2026)
+        #expect(HomeViewModel.recordSeason(calendarYear: 2027, games: games, current: 2026) == 2027)
+        #expect(HomeViewModel.recordSeason(calendarYear: 2026, games: [], current: 2026) == 2026)
+    }
+
+    @Test func theScheduleSheetShowsLastSeasonUntilTheNewOneIsListed() async throws {
+        let col = try schedule("team-schedule-col-2026.json")
+        let thisYear = Calendar.current.component(.year, from: Date())
+        let empty = ScheduleViewModel(schedule: FakeSchedule([noGames(season: 2027), col]))
+        await empty.load(bdlTeamId: 9)
+        #expect(empty.seasonYear == thisYear - 1 && !empty.gamesByMonth.isEmpty && empty.error == nil)
+        let listed = ScheduleViewModel(schedule: FakeSchedule([col]))
+        await listed.load(bdlTeamId: 9)
+        #expect(listed.seasonYear == thisYear && !listed.gamesByMonth.isEmpty)
+    }
+
     @Test func theSeasonResultReadsAsALine() {
         func line(_ state: SeasonResult.State, _ round: String? = nil, _ w: Int? = nil, _ l: Int? = nil,
                   _ opp: String? = nil) -> String {

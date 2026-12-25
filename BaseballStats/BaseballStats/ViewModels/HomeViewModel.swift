@@ -226,7 +226,8 @@ final class HomeViewModel: ObservableObject {
         let cal = Calendar.current
         let year = cal.component(.year, from: today)
 
-        async let standingsTask: [BDLStandingsEntry]? = try? bdl.getStandings(season: year)
+        let likelySeason = Self.recordSeason(calendarYear: year, games: [], current: CurrentSeason.year)
+        async let likelyStandings: [BDLStandingsEntry]? = try? bdl.getStandings(season: likelySeason)
 
         let dates: [String] = (-5...5).compactMap { offset in
             cal.date(byAdding: .day, value: offset, to: today)
@@ -296,7 +297,11 @@ final class HomeViewModel: ObservableObject {
         // rollover must not carry yesterday's endings across.
         self.endedLocally.formIntersection(Set(self.recentAndUpcoming.map(\.gamePk)))
 
-        let standingsResult = await standingsTask
+        let recordSeason = Self.recordSeason(calendarYear: year, games: seasonGames, current: CurrentSeason.year)
+        var standingsResult = await likelyStandings
+        if recordSeason != likelySeason {
+            standingsResult = try? await bdl.getStandings(season: recordSeason)
+        }
         guard isShowing(bdlTeamId) else { return }
         if let standings = standingsResult {
             self.teamRecords   = Self.recordsByBDLTeamId(standings)
@@ -318,8 +323,7 @@ final class HomeViewModel: ObservableObject {
         let favLahmanCode = bdlToLahmanTeamId[bdlTeamId]
         var standingsRows: [TeamStanding] = []
         if let lahmanCode = favLahmanCode {
-            let year = cal.component(.year, from: today)
-            let fetchedStandings = (try? await api.getStandings(year: year)) ?? nil
+            let fetchedStandings = (try? await api.getStandings(year: recordSeason)) ?? nil
             guard isShowing(bdlTeamId) else { return }
             if let resp = fetchedStandings {
                 standingsLastUpdated = resp.last_updated
@@ -347,6 +351,13 @@ final class HomeViewModel: ObservableObject {
                     self.teamLastTenL = f.last_ten_l
                 }
             }
+        }
+
+        // Last season's record is finished: this spring's games must not be added to it.
+        guard recordSeason == year else {
+            isLoading = false
+            didLoad = true
+            return
         }
 
         // Fold today's not-yet-official finals into the record so the hero card
@@ -437,7 +448,7 @@ final class HomeViewModel: ObservableObject {
             // `apply` returns records, not standings entries, and re-sorting a
             // partially-adjusted set would rank some clubs on today and others
             // on yesterday.
-            if let entries = await standingsTask {
+            if let entries = standingsResult {
                 // BDL's deltas, because both the entries and the records
                 // they sort are BDL's.
                 self.teamStandings = Self.standingsByBDLTeamId(
@@ -472,6 +483,14 @@ final class HomeViewModel: ObservableObject {
     /// 4 from the live/upcoming slice. Bias toward upcoming when
     /// the team has more in front of them than behind (cold start
     /// in March / preseason).
+    /// The season whose record, division place and streak the page shows: this year's once a
+    /// regular-season game is final, else the app's current season. Read by the calendar alone,
+    /// every team's record became "—" from Jan 1 until Opening Day.
+    nonisolated static func recordSeason(calendarYear: Int, games: [BDLGame], current: Int) -> Int {
+        if games.contains(where: { $0.isRegularSeason && $0.status == "STATUS_FINAL" }) { return calendarYear }
+        return min(calendarYear, current)
+    }
+
     /// The season's last finished game.
     nonisolated static func lastFinal(_ games: [BDLGame]) -> Game? {
         games.filter { $0.status == "STATUS_FINAL" }
