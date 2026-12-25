@@ -1802,15 +1802,16 @@ struct BoxScoreView: View {
     /// hitter's 4), and team OPS needs OBP/SLG components the
     /// table's compact columns don't surface.
     private func battingTotalsRow(rows: [BoxPlayer], cols: BoxTableColumns) -> some View {
-        var AB = 0, R = 0, H = 0, RBI = 0, BB = 0, SO = 0
+        var AB = 0, R = 0, H = 0, BB = 0
+        var RBI: Int? = 0, SO: Int? = 0     // nil when a line's wasn't recorded (many 1898-1915 games)
         for p in rows {
             guard let b = p.stats?.batting else { continue }
             AB  += b.atBats      ?? 0
             R   += b.runs        ?? 0
             H   += b.hits        ?? 0
-            RBI += b.rbi         ?? 0
+            RBI = UnknownRule.plus(RBI, b.rbi)
             BB  += b.baseOnBalls ?? 0
-            SO  += b.strikeOuts  ?? 0
+            SO  = UnknownRule.plus(SO, b.strikeOuts)
         }
         return HStack(spacing: 0) {
             Text("Totals")
@@ -2234,7 +2235,8 @@ struct BoxScoreView: View {
     /// 6 IP, which is misleading more often than it's useful.
     private func pitchingTotalsRow(rows: [BoxPlayer], cols: BoxTableColumns) -> some View {
         var ipDec: Double = 0
-        var H = 0, R = 0, ER = 0, BB = 0, SO = 0
+        var H = 0, R = 0, BB = 0, SO = 0
+        var ER: Int? = 0     // nil when a line's wasn't recorded (most 1903-1909 games)
         var pcTotal = 0
         var pcAny = false
         for p in rows {
@@ -2242,7 +2244,7 @@ struct BoxScoreView: View {
             ipDec += Self.ipStringToDecimal(pit.inningsPitched)
             H  += pit.hits        ?? 0
             R  += pit.runs        ?? 0
-            ER += pit.earnedRuns  ?? 0
+            ER = UnknownRule.plus(ER, pit.earnedRuns)
             BB += pit.baseOnBalls ?? 0
             SO += pit.strikeOuts  ?? 0
             if let pc = pit.pitchCount { pcAny = true; pcTotal += pc }
@@ -2272,8 +2274,8 @@ struct BoxScoreView: View {
         .padding(.vertical, 2)
     }
 
-    private func totalsCell(_ v: Int, width: CGFloat) -> some View {
-        Text(String(v))
+    private func totalsCell(_ v: Int?, width: CGFloat) -> some View {
+        Text(v.map(String.init) ?? "—")
             .font(.caption.weight(.semibold))
             .monospacedDigit()
             .frame(width: width, alignment: .trailing)

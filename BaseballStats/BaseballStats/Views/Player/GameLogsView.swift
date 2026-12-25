@@ -647,7 +647,7 @@ struct GameLogsView: View {
         var sumHBP = 0
         var sumSF  = 0
         var sumIP  = 0.0
-        var sumER  = 0
+        var sumER: Int? = 0     // nil from the first game whose earned runs weren't recorded
         // Once a game leaves HBP / SF (or a double / triple) unknown, the
         // season-to-date OBP (SLG) through it and every later game is
         // unknown too — "—", never a rate on a short count (UnknownRule).
@@ -657,8 +657,8 @@ struct GameLogsView: View {
         for g in chrono {
             if isPitcher {
                 sumIP += g.IP ?? 0
-                sumER += g.ER ?? 0
-                let era: Double? = sumIP > 0 ? Double(sumER) * 9.0 / sumIP : nil
+                sumER = UnknownRule.plus(sumER, g.ER)
+                let era: Double? = sumIP > 0 ? sumER.map { Double($0) * 9.0 / sumIP } : nil
                 chronoWithCumulative.append(GameWithCumulative(
                     game: g, battingRates: .empty, cumulativeERA: era
                 ))
@@ -898,8 +898,9 @@ struct WindowSnapshot {
     /// `_aggregate_batting_window` formula so our local custom-window
     /// numbers match what the server would have returned — its ACTIVITY
     /// RULE included (UnknownRule): a total an unknown game could change is
-    /// nil ("—"), and so is every rate built on it. AB, R, H, HR, RBI, BB and
-    /// SO are never NULL in a game log, so they sum plainly.
+    /// nil ("—"), and so is every rate built on it. RBI and SO are NULL where
+    /// they weren't recorded (many 1898-1915 games). AB, R, H, HR and BB are
+    /// never NULL in a game log, so they sum plainly.
     static func computeBatting(games: [GameLog]) -> WindowSnapshot {
         guard !games.isEmpty else { return .empty }
         let g = games.count
@@ -907,9 +908,9 @@ struct WindowSnapshot {
         let r   = games.reduce(0) { $0 + ($1.R ?? 0) }
         let h   = games.reduce(0) { $0 + ($1.H ?? 0) }
         let hr  = games.reduce(0) { $0 + ($1.HR ?? 0) }
-        let rbi = games.reduce(0) { $0 + ($1.RBI ?? 0) }
+        let rbi = UnknownRule.recordedSum(games, { $0.RBI })
         let bb  = games.reduce(0) { $0 + ($1.BB ?? 0) }
-        let so  = games.reduce(0) { $0 + ($1.SO ?? 0) }
+        let so  = UnknownRule.recordedSum(games, { $0.SO })
         let dbl = UnknownRule.battingSum(games, "doubles", { $0.doubles })
         let trp = UnknownRule.battingSum(games, "triples", { $0.triples })
         let ibb = UnknownRule.battingSum(games, "IBB", { $0.IBB })
@@ -946,15 +947,16 @@ struct WindowSnapshot {
         let ip = games.reduce(0.0) { $0 + ($1.IP ?? 0) }
         let h  = games.reduce(0)   { $0 + ($1.H  ?? 0) }
         let r  = games.reduce(0)   { $0 + ($1.R  ?? 0) }
-        let er = games.reduce(0)   { $0 + ($1.ER ?? 0) }
+        let er = UnknownRule.recordedSum(games, { $0.ER })
         let bb = games.reduce(0)   { $0 + ($1.BB ?? 0) }
         let so = games.reduce(0)   { $0 + ($1.SO ?? 0) }
         let hr = games.reduce(0)   { $0 + ($1.HR ?? 0) }
         // Every pitching game is activity: one NULL HBP makes the total
-        // unknown. IP, H, R, ER, BB, SO and HR are never NULL in a game log.
-        let hbp = UnknownRule.pitchingSum(games, { $0.HBP })
+        // unknown, and so does one NULL ER (not recorded in most 1903-1909 games).
+        // IP, H, R, BB, SO and HR are never NULL in a game log.
+        let hbp = UnknownRule.recordedSum(games, { $0.HBP })
 
-        let era:    Double? = ip > 0 ? Double(er) * 9 / ip : nil
+        let era:    Double? = ip > 0 ? er.map { Double($0) * 9 / ip } : nil
         let whip:   Double? = ip > 0 ? Double(bb + h) / ip : nil
         let kPer9:  Double? = ip > 0 ? Double(so) * 9 / ip : nil
 

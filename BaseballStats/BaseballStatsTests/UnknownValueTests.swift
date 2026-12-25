@@ -128,6 +128,36 @@ struct UnknownValueTests {
         #expect(UnknownRule.winLoss(games) != nil)
     }
 
+    // MARK: Early games — what nobody wrote down
+
+    /// Synthetic: two 1904 lines as the server sends them, one with its earned
+    /// runs, strikeouts and RBI never recorded.
+    private func earlyGames() throws -> [GameLog] {
+        try JSONDecoder().decode([GameLog].self, from: Data("""
+        [{"game_id": "a", "game_date": "1904-05-01", "IP": 9, "H": 5, "R": 4, "BB": 1, "AB": 4, "HR": 0},
+         {"game_id": "b", "game_date": "1904-05-02", "IP": 9, "H": 5, "R": 4, "BB": 1, "AB": 4, "HR": 0,
+          "ER": 2, "SO": 3, "RBI": 1}]
+        """.utf8))
+    }
+
+    @Test func unrecordedEarnedRunsAreNotAZeroERA() throws {
+        let games = try earlyGames()
+        let both = WindowSnapshot.computePitching(games: games)
+        #expect(both.er == nil && both.era == nil)
+        #expect(both.ip == 18 && both.whip != nil)
+        let known = WindowSnapshot.computePitching(games: [games[1]])
+        #expect(known.er == 2 && known.era == 2)
+    }
+
+    @Test func unrecordedStrikeoutsAndRBIAreUnknown() throws {
+        let games = try earlyGames()
+        let both = WindowSnapshot.computeBatting(games: games)
+        #expect(both.so == nil && both.rbi == nil)
+        #expect(both.ab == 8 && both.h == 10)
+        let known = WindowSnapshot.computeBatting(games: [games[1]])
+        #expect(known.so == 3 && known.rbi == 1)
+    }
+
     // MARK: Career row
 
     @Test func collinsCareerPAAndOBPAreUnknownLikeTheServers() throws {

@@ -17,7 +17,10 @@
 //      with neither it reads as 0. SB and CS are the exception: unknown on
 //      ANY game, because a pinch runner's line has no AB and no BB and is
 //      exactly where a steal happens.
-//    • Game logs, pitching — every game is activity: any NULL is unknown.
+//      RBI and SO are NULL only where nobody recorded them (many 1898-1915
+//      games), so any NULL is unknown.
+//    • Game logs, pitching — every game is activity: any NULL is unknown
+//      (earned runs weren't recorded in most 1903-1909 games).
 //    • Careers — a total is unknown when a CURRENT-season row (a played one)
 //      has the column NULL; a NULL in a PAST season is "not recorded" (SF
 //      before 1954, say) and still reads as 0, as it always has. Only the
@@ -66,8 +69,9 @@ enum UnknownRule {
         return total
     }
 
-    /// Sum of one pitching game-log field: nil when any game has it NULL.
-    static func pitchingSum(_ games: [GameLog], _ value: (GameLog) -> Int?) -> Int? {
+    /// Sum of one game-log field that is NULL only where it wasn't recorded
+    /// (pitching: every field; batting: SO and RBI): nil when any game has it NULL.
+    static func recordedSum(_ games: [GameLog], _ value: (GameLog) -> Int?) -> Int? {
         var total = 0
         for g in games {
             guard let v = value(g) else { return nil }
