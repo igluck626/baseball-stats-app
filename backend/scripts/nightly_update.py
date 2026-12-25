@@ -371,7 +371,7 @@ def _update_pitchers(current_year: int) -> tuple[int, int, list[int]]:
     data_service._get_bdl_key()
 
     with connection.get_session() as db:
-        pitcher_ids = crud.get_all_pitcher_ids(db)
+        pitcher_ids = data_service.pitcher_ids_to_refresh(db, current_year)
         bio_rows = (
             db.query(_Pitcher.player_id, _Pitcher.bdl_id, _Pitcher.mlb_debut)
               .filter(_Pitcher.player_id.in_(pitcher_ids))
@@ -938,6 +938,7 @@ def run_catchup_update() -> dict:
     #    (Ohtani) carry the same bdl_id on both bio tables; the
     #    union de-dupes at fetch time.
     with connection.get_session() as db:
+        data_service.pitcher_ids_to_refresh(db, current_year)   # a first-time position-player pitcher joins `pitchers`
         bat_bio = (
             db.query(_Player.player_id, _Player.bdl_id, _Player.mlb_debut)
               .filter(_Player.bdl_id.isnot(None))

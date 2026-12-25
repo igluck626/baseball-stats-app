@@ -106,6 +106,30 @@ def _f(v) -> float:
     return float(v)
 
 
+# AL/NL-era leagues' seasons where nobody kept a statistic: Lahman's cells are blank for the whole
+# league (SF: no sacrifice-fly column until 1954), so the total is unknown, not 0 ("0 steals" for
+# everyone in 1884). (league or None for all, first year, last year).
+_UNRECORDED = {
+    "bat": {"SB": [(None, 1876, 1885)], "CS": [(None, 1876, 1897), (None, 1901, 1908)],
+            "GIDP": [(None, 1876, 1897), (None, 1901, 1908)], "IBB": [(None, 1871, 1897), (None, 1901, 1908)],
+            "SF": [(None, 1871, 1953)], "SH": [(None, 1871, 1893)], "HBP": [(None, 1871, 1883)]},
+    "pit": {"IBB": [(None, 1871, 1897), (None, 1901, 1908)], "HBP": [(None, 1871, 1883), ("NL", 1885, 1885)],
+            "SH": [(None, 1871, 1897)], "SF": [(None, 1871, 1908), (None, 1931, 1938), (None, 1940, 1953)],
+            "GIDP": [(None, 1871, 1909)]},
+}
+
+
+def blank_unrecorded(season: dict, role: str) -> dict:
+    """The season row with a 0 in a never-recorded statistic (_UNRECORDED) made unknown. Rates are built
+    before this, with the blank as 0."""
+    if season.get("league") in ("NL", "AL", "AA", "UA", "PL", "FL", "NA"):
+        for col, spans in _UNRECORDED[role].items():
+            if season.get(col) == 0 and any(lg in (None, season["league"]) and lo <= season["year"] <= hi
+                                            for lg, lo, hi in spans):
+                season[col] = None
+    return season
+
+
 def _i_or_none(v):
     if v is None or v == "":
         return None
@@ -653,7 +677,7 @@ def _batting_season(year: int, agg: dict) -> dict:
                     + 2 * int(agg["3B"]) + 3 * int(agg["HR"])),
         **derived,
     }
-    return season
+    return blank_unrecorded(season, "bat")
 
 
 def _pitching_season(year: int, agg: dict) -> dict:
@@ -702,7 +726,7 @@ def _pitching_season(year: int, agg: dict) -> dict:
         "BAOpp":   baopp,
         **derived,
     }
-    return season
+    return blank_unrecorded(season, "pit")
 
 
 def _load_batting(

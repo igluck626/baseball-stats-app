@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
@@ -826,7 +826,7 @@ def _run_nightly_update() -> None:
 
         log.info("[nightly] starting pitchers phase")
         _nightly_phase(
-            crud.get_all_pitcher_ids,
+            lambda db: data_service.pitcher_ids_to_refresh(db, current_year),
             crud.save_pitcher_seasons,
             nightly_update._build_current_pitcher_entry,
             data_service._parse_bdl_pitcher_row,
@@ -2884,7 +2884,8 @@ SELECT player_id,
        -- ERA drifts with it. Recovering outs first makes the total exact.
        SUM(FLOOR(COALESCE("IP",0))*3
            + ROUND((COALESCE("IP",0) - FLOOR(COALESCE("IP",0))) * 3)) AS outs,
-       SUM(COALESCE("ER",0))  AS er,
+       -- NULL when any of those games has no earned runs on record (1903-1909)
+       CASE WHEN COUNT(*) = COUNT("ER") THEN SUM("ER") END AS er,
        COUNT(*) FILTER (WHERE result = 'W') AS w,
        COUNT(*) FILTER (WHERE result = 'L') AS l,
        COUNT(*) FILTER (WHERE result = 'S') AS sv
@@ -3159,11 +3160,9 @@ def historical_boxscore(game_pk: int):
     season line beside each row is that postseason's through this game, as on
     a balldontlie playoff game.
 
-    A caveat worth knowing when reading old games: a zero here can mean "the
-    statistic did not exist yet" rather than "it did not happen" — GIDP was not
-    official until the 1930s, sacrifice flies came and went. Those render as 0,
-    indistinguishable from a real zero. Marking them needs a per-stat, per-
-    league era table; not built.
+    UNKNOWN IS NULL. Earned runs, batters' strikeouts and RBI that Retrosheet
+    leaves blank (1898-1915) are NULL and render as a dash. CS, IBB, SF and GIDP
+    before they were official still read 0; the app shows none of those here.
     """
     if not connection.db_available():
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
@@ -3259,11 +3258,10 @@ def historical_boxscore(game_pk: int):
             return {"batting": None,
                     "pitching": {"wins": 0, "losses": 0, "saves": 0, "era": None}}
         outs = int(r.outs or 0)
-        er = int(r.er or 0)
         return {"batting": None,
                 "pitching": {"wins": int(r.w or 0), "losses": int(r.l or 0),
                              "saves": int(r.sv or 0),
-                             "era": (f"{er*27/outs:.2f}" if outs else None)}}
+                             "era": (f"{int(r.er)*27/outs:.2f}" if outs and r.er is not None else None)}}
 
     def blank_team(code):
         # ⚠️ THE SAME MAPPING MUST BE APPLIED IN `games_by_date`. iOS resolves a
@@ -3314,7 +3312,6 @@ def historical_boxscore(game_pk: int):
         side = teams[side_of(r.home_away)]
         key = f"ID{r.player_id}"
         ip = r.IP or 0.0
-        er = r.ER or 0
         entry = side["players"].get(key)
         # The GAME-side wins/losses/saves are what the decision line reads —
         # `FinalGameCard.decisionPitchers` scans `stats.pitching.wins > 0`, and
@@ -3325,7 +3322,7 @@ def historical_boxscore(game_pk: int):
             "inningsPitched": _decimal_ip_to_baseball(r.IP),
             "hits": r.H, "runs": r.R, "earnedRuns": r.ER,
             "baseOnBalls": r.BB, "strikeOuts": r.SO, "homeRuns": r.HR,
-            "era": (f"{er*9/ip:.2f}" if ip else "-.--"),
+            "era": (f"{r.ER*9/ip:.2f}" if ip and r.ER is not None else "-.--"),
             "wins": 1 if dec == "W" else 0,
             "losses": 1 if dec == "L" else 0,
             "saves": 1 if dec == "S" else 0,
@@ -5125,7 +5122,7 @@ def _lahman_batting_seasons_for_playerid(lahman_id: str) -> list[dict]:
                         + 2 * int(agg["3B"]) + 3 * int(agg["HR"])),
             **derived,
         })
-    return seasons
+    return [lahman_load.blank_unrecorded(x, "bat") for x in seasons]
 
 
 def _lahman_pitching_seasons_for_playerid(lahman_id: str) -> list[dict]:
@@ -5212,7 +5209,7 @@ def _lahman_pitching_seasons_for_playerid(lahman_id: str) -> list[dict]:
             "BAOpp":   baopp,
             **derived,
         })
-    return seasons
+    return [lahman_load.blank_unrecorded(x, "pit") for x in seasons]
 
 
 @app.post("/admin/update-player-bio/{player_id}")
@@ -9708,11 +9705,26 @@ _UNKNOWN_SQL = (
     """CASE WHEN triples IS NULL THEN '3B' END, CASE WHEN "HBP" IS NULL THEN 'HBP' END, """
     """CASE WHEN "SF" IS NULL THEN 'SF' END, CASE WHEN "SH" IS NULL THEN 'SH' END, """
     """CASE WHEN "IBB" IS NULL THEN 'IBB' END) END, """
-    """CASE WHEN "SB" IS NULL THEN 'SB' END, CASE WHEN "CS" IS NULL THEN 'CS' END)"""
+    """CASE WHEN "SB" IS NULL THEN 'SB' END, CASE WHEN "CS" IS NULL THEN 'CS' END, """
+    # Never recorded in many 1898-1915 games (blank in Retrosheet's file).
+    """CASE WHEN "RBI" IS NULL THEN 'RBI' END, CASE WHEN "SO" IS NULL THEN 'SO' END)"""
 )
 # The fields each daily event is built from, among those that can be unknown.
 _EVENT_UNKNOWN = {"1B": {"2B", "3B"}, "2B": {"2B"}, "3B": {"3B"}, "TB": {"2B", "3B"},
                   "HBP": {"HBP"}, "SB": {"SB"}}
+
+
+# Events whose cells Retrosheet leaves blank in whole early seasons (ER 1903-09,
+# RBI 1903-09, batter SO to 1915). A season with such a game counts as missing
+# from the record for that event — the span rule for missing games — so Cobb's
+# RBI spans come from the seasons that have them.
+_UNRECORDED_CELL = {"RBI": "RBI", "K": "SO", "ER": "ER"}
+
+
+def _recorded_seasons(seasons, games, ev, role="bat") -> set:
+    """`seasons` without those where a game's cell for `ev` was never recorded."""
+    field = _UNRECORDED_CELL.get(ev) if role == "bat" or ev == "ER" else None
+    return set(seasons) - ({g["season"] for g in games if field in g.get("unknown", ())} if field else set())
 
 
 def _unknown_set(v) -> frozenset:
@@ -9846,6 +9858,10 @@ def _stat_line(games):
         d2 = d3 = slg = None
     if unk & {"HBP", "SF"}:
         obp = None
+    if "RBI" in unk:
+        RBI = None
+    if "SO" in unk:
+        SO = None
     ops = round(obp + slg, 3) if (obp is not None and slg is not None) else None
     return {"G": len(games), "AB": AB, "H": H, "2B": d2, "3B": d3, "HR": HR,
             "RBI": RBI, "BB": BB, "SO": SO, "AVG": avg, "OBP": obp, "SLG": slg, "OPS": ops}
@@ -10808,6 +10824,7 @@ def _run_span(player, event, window, season=None, game_type=None):
             f"No game logs for '{resolved['name']}'"
             + (f" in {season}" if season is not None else "")))
     complete, _dg, _ag = _complete_seasons(mlbam)
+    complete = _recorded_seasons(complete, games, ev)
     player_seasons = sorted({g["season"] for g in games})
     if season is not None:
         usable = [s for s in player_seasons if s == season and s in complete]
@@ -10916,9 +10933,9 @@ def _daily_pitching_games(mlbam_id, season=None):
     if season is not None:
         where.append("season = :yr"); params["yr"] = int(season)
     sql = ("SELECT game_date, game_id, season, opponent, home_away, result, "
-           'COALESCE("IP",0), COALESCE("H",0), COALESCE("R",0), COALESCE("ER",0), '
+           'COALESCE("IP",0), COALESCE("H",0), COALESCE("R",0), "ER", '
            'COALESCE("BB",0), COALESCE("SO",0), COALESCE("HR",0), COALESCE("HBP",0), '
-           f'"GS", "W" FROM pitching_gamelogs WHERE {" AND ".join(where)} '
+           f'"GS", "W", seq FROM pitching_gamelogs WHERE {" AND ".join(where)} '
            "ORDER BY game_date, game_start NULLS LAST, game_id")
     with connection.get_session() as db:
         rows = db.execute(_sa_text(sql), params).fetchall()
@@ -10930,15 +10947,18 @@ def _pitching_game(r):
     game dict. g["unknown"] holds W/L/SV when the decision is unknown —
     balldontlie didn't ship it, so `result` and W are both NULL; `result` still
     reads "" there, so a caller that ignores "unknown" counts it as no decision,
-    and every W/L/SV reader below checks it. g["GS"] is 1/0, or None on a row
-    not yet re-parsed with the decision columns."""
-    unknown = r[5] is None and r[15] is None
+    and every W/L/SV reader below checks it. "ER" is in g["unknown"] when the
+    game's earned runs were never recorded (Retrosheet has none for most of
+    1903-1909). g["GS"] is 1/0: the stored column, else Retrosheet's `seq` (1 =
+    the man who started; its own starter flag disagrees on ~550 of 1.2 million
+    lines, and those have the column filled in). None when neither is there."""
+    unknown = (("W", "L", "SV") if r[5] is None and r[15] is None else ()) + (("ER",) if r[9] is None else ())
+    gs = r[14] if r[14] is not None or r[16] is None else int(r[16] == 1)
     return {
         "game_date": r[0], "game_id": r[1], "season": r[2], "opponent": r[3],
         "home_away": r[4], "result": r[5] or "",
-        "IP": float(r[6] or 0), "H": r[7], "R": r[8], "ER": r[9], "BB": r[10],
-        "SO": r[11], "HR": r[12], "HBP": r[13], "GS": r[14],
-        "unknown": frozenset(("W", "L", "SV")) if unknown else frozenset(),
+        "IP": float(r[6] or 0), "H": r[7], "R": r[8], "ER": r[9] or 0, "BB": r[10],
+        "SO": r[11], "HR": r[12], "HBP": r[13], "GS": gs, "unknown": frozenset(unknown),
     }
 
 
@@ -11003,9 +11023,11 @@ def _pitcher_stat_line(games):
     W = sum(1 for g in games if g["result"] == "W")
     L = sum(1 for g in games if g["result"] == "L")
     SV = sum(1 for g in games if g["result"] == "S")
-    if any(g.get("unknown") for g in games):
+    if any("W" in g.get("unknown", ()) for g in games):
         W = L = SV = None      # an unknown decision: "—", never a short count
-    era = round(ER * 27 / outs, 2) if outs else None      # ER*9 / (outs/3)
+    if any("ER" in g.get("unknown", ()) for g in games):
+        ER = None              # earned runs not recorded that game: "—", and no ERA
+    era = round(ER * 27 / outs, 2) if outs and ER is not None else None      # ER*9 / (outs/3)
     whip = round((H + BB) * 3 / outs, 3) if outs else None  # (H+BB) / (outs/3)
     so9 = round(SO * 27 / outs, 1) if outs else None        # SO*9 / (outs/3)
     return {"G": len(games), "IP": _ip_notation(outs), "outs": outs,
@@ -11255,6 +11277,7 @@ def _run_pitcher_span(player, event, window, season=None, game_type=None):
             f"No pitching game logs for '{resolved['name']}'"
             + (f" in {season}" if season is not None else "")))
     complete, _dg, _ag = _complete_pitcher_seasons(mlbam)
+    complete = _recorded_seasons(complete, games, ev, "pit")
     player_seasons = sorted({g["season"] for g in games})
     if season is not None:
         usable = [s for s in player_seasons if s == season and s in complete]
@@ -11313,10 +11336,10 @@ def _pitcher_streak_classify(kind, g):
                       ⚠️ An UNKNOWN decision breaks: the streak stops there,
                       never runs through a game that may have been a loss.
       quality_start : a relief outing is skipped; a START extends on IP>=6 &
-                      ER<=3 and breaks otherwise. A start is GS = 1. A row not yet
-                      re-parsed with GS falls back to inferring it as a
-                      non-relief-decision appearance (S/H/BS skipped) — exact for
-                      pure starters, approximate for swingmen.
+                      ER<=3 and breaks otherwise. ⚠️ A start whose earned runs were
+                      never recorded breaks too: it may not have been one. A start
+                      is GS = 1 (see _pitching_game). A row with neither GS nor
+                      seq falls back to a non-relief-decision appearance.
       high_k        : >= _HIGH_K_THRESHOLD strikeouts extends, otherwise breaks."""
     res = g.get("result") or ""
     if kind == "win":
@@ -11334,6 +11357,8 @@ def _pitcher_streak_classify(kind, g):
                 return "skip"   # GS = 0: a relief appearance
         elif res in ("S", "H", "BS"):
             return "skip"   # no GS on this row yet: relief inferred from the decision
+        if "ER" in g.get("unknown", ()):
+            return "break"
         return "extend" if (g["IP"] >= 6 and g["ER"] <= 3) else "break"
     if kind == "high_k":
         return "extend" if g["SO"] >= _HIGH_K_THRESHOLD else "break"
@@ -12545,7 +12570,7 @@ def _leaderboard_rows(mlbam, games, complete):
                              "season": 0, "event": ev, "value": None,
                              "start_date": None, "end_date": None})
                 continue
-            best, _longest = _best_span(games, complete, window, valfn)
+            best, _longest = _best_span(games, _recorded_seasons(complete, games, ev), window, valfn)
             if best is not None:
                 total, wg = best
                 rows.append({"player_id": mlbam, "role": "bat", "metric": "span", "window": window,
@@ -13403,6 +13428,46 @@ def _run_player_season_min(player, event, role, ascending, sup):
     return res
 
 
+# _SEASON_COL's derived batting counts, from a club line's parts (club_boards).
+_CLUB_DERIVED = {
+    "1B": (("H", 1), ("doubles", -1), ("triples", -1), ("HR", -1)),
+    "TB": (("H", 1), ("doubles", 1), ("triples", 2), ("HR", 3)),
+    "XBH": (("doubles", 1), ("triples", 1), ("HR", 1)),
+}
+
+
+def _club_line_count(parts, canon, col):
+    """A club line's value for a _SEASON_COL count, or None when a column it needs is unknown."""
+    terms = _CLUB_DERIVED.get(canon) or ((col.strip('"'), 1),)
+    vals = [(parts.get(c), k) for c, k in terms]
+    return None if any(v is None for v, _ in vals) else sum(v * k for v, k in vals)
+
+
+def _team_board_totals(db, role, canon, col, team_codes, season, season_start, season_end):
+    """[(player_id, total)] for a team-scoped count board, best first: every whole season at the club
+    from the season table, plus the club's own line of each traded season — club_boards, the same rows
+    the Leaders tab and the player page use, so Ask can't disagree with them. A traded season with no
+    reliable split counts for no club (Isaac, 2026-12-02)."""
+    import club_boards
+    lo = int(season if season is not None else (season_start if season_start is not None else -1))
+    hi = int(season if season is not None else (season_end if season_end is not None else 10 ** 6))
+    codes = list(team_codes)
+    table = "pitcher_seasons" if role == "pit" else "player_seasons"
+    drop, lines = club_boards.plan(db, role, stat=canon, team="ask", league=None, year_from=lo, year_to=hi,
+                                   matchers={"ask": {"codes": codes}}, season_matches=lambda row: row.get("team") in codes)
+    totals: dict = defaultdict(int)
+    for pid, year, n in db.execute(_sa_text(
+            f"SELECT player_id, year, {col} FROM {table} WHERE team = ANY(:codes) AND year BETWEEN :lo AND :hi "
+            f"AND {col} IS NOT NULL"), {"codes": codes, "lo": lo, "hi": hi}):
+        if (pid, year) not in drop:
+            totals[pid] += int(n)
+    for ln in lines:
+        v = _club_line_count(ln["parts"], canon, col)
+        if v:
+            totals[ln["player_id"]] += v
+    return sorted(((pid, n) for pid, n in totals.items() if n > 0), key=lambda t: (-t[1], t[0]))
+
+
 def _run_season_leaderboard(event=None, role="bat", season=None, season_start=None,
                             season_end=None, game_type=None, limit=10,
                             team_codes=None, team_display=None):
@@ -13412,10 +13477,9 @@ def _run_season_leaderboard(event=None, role="bat", season=None, season_start=No
     Returns None for (role, event) season-stats can't express (HBP, pitcher
     1B/2B/3B, All-Star) so the caller falls through to the plays leaderboard.
 
-    TEAM-SCOPED ('most HR as a Yankee'): rank over the per-(player, year, TEAM)
-    STINT tables, not player_seasons — a mid-season-traded player's stint totals go
-    to each team separately (J.D. Martinez 2017: ARI 29 / DET 16), where a single
-    player_seasons row could not split them. So 'as a Yankee' sums a man's Yankee
+    TEAM-SCOPED ('most HR as a Yankee'): _team_board_totals — whole seasons at the
+    club, and a mid-season-traded player's own line there (J.D. Martinez 2017:
+    ARI 29 / DET 16), which a single player_seasons row could not split. So 'as a Yankee' sums a man's Yankee
     SEASONS (Ruth 659), never his whole career (714) just because he was once one."""
     role = (role or "bat").lower()
     canon = _canon_event(event)
@@ -13474,7 +13538,10 @@ def _run_season_leaderboard(event=None, role="bat", season=None, season_start=No
     with connection.get_session() as db:
         if gt == "P":
             p.update(postseason_stats.source_params(db))
-        rows = db.execute(_sa_text(sql), p).fetchall()
+        if team_codes:
+            rows = _team_board_totals(db, role, canon, col, team_codes, season, season_start, season_end)[:limit]
+        else:
+            rows = db.execute(_sa_text(sql), p).fetchall()
         ids = [r[0] for r in rows]
         # ⚠️ ACTIVITY RULE: a CURRENT-season value can be NULL because a game
         # behind it doesn't record the stat. SUM skips it and HAVING drops the
@@ -13500,18 +13567,13 @@ def _run_season_leaderboard(event=None, role="bat", season=None, season_start=No
                 unknown_ids = [r[0] for r in db.execute(_sa_text(
                     f"SELECT DISTINCT player_id FROM {table} WHERE {cur_where} AND {col} IS NULL"),
                     {**p, "cy": cy}).fetchall()]
-        names = {}
-        if ids:
-            for pid, nm in db.execute(_sa_text(
-                    "SELECT player_id, name FROM players WHERE player_id = ANY(:ids)"),
-                    {"ids": ids}).fetchall():
-                names[pid] = nm
+    names = _lb_resolve_names(ids)      # a pitcher may have no row in `players`
     leaders = [{"rank": i, "player_name": names.get(pid) or str(pid),
                 "mlbam_id": pid, "count": int(n)}
                for i, (pid, n) in enumerate(rows, 1)]
     _rank_with_ties(leaders, "count")
     _lbl = _COMPARE_STAT_LABEL.get(canon or (event or "").upper()) or (event or "").lower()
-    # A TEAM board reads the STINT tables, which trail the nightly player_seasons by
+    # A TEAM board splits traded seasons with the STINT tables, which could trail the nightly player_seasons by
     # the in-progress season — flag that currency (only when the range reaches into
     # the missing year, so a board fixed to a finished period stays clean). Non-team
     # boards read the nightly-fresh player_seasons and carry no such caveat.
@@ -19697,9 +19759,9 @@ def _backfill_leaderboard_core(confirm, limit, job_id=None):
         with connection.get_session() as db:
             for r in db.execute(_sa_text(
                     "SELECT player_id, game_date, game_id, season, opponent, home_away, result, "
-                    'COALESCE("IP",0), COALESCE("H",0), COALESCE("R",0), COALESCE("ER",0), '
+                    'COALESCE("IP",0), COALESCE("H",0), COALESCE("R",0), "ER", '
                     'COALESCE("BB",0), COALESCE("SO",0), COALESCE("HR",0), COALESCE("HBP",0), '
-                    '"GS", "W" FROM pitching_gamelogs WHERE player_id = ANY(:ids) '
+                    '"GS", "W", seq FROM pitching_gamelogs WHERE player_id = ANY(:ids) '
                     "ORDER BY player_id, game_date, game_start NULLS LAST, game_id"), {"ids": chunk}).fetchall():
                 pgames_by[r[0]].append(_pitching_game(r[1:]))
             for pid_, s_, c_ in db.execute(_sa_text(

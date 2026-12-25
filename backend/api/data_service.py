@@ -5478,6 +5478,23 @@ def recalculate_pitching_fip(db, season: int, player_id: Optional[int] = None) -
     return updated
 
 
+def pitcher_ids_to_refresh(db, season: int) -> list[int]:
+    """Every pitcher the season refresh covers: anyone with a pitching season, plus anyone with a
+    pitching game log this `season`. ⚠️ A position player's first pitching outing leaves a game log
+    but no `pitchers` row, so he was never asked about and had no pitching line (28 of them in 2026):
+    his `pitchers` row is copied from `players` here. Commits when it adds one."""
+    from database.models import Pitcher as _P, PitchingGameLog as _L, Player as _B
+    logged = {pid for (pid,) in db.query(_L.player_id).filter(_L.season == season).distinct()}
+    missing = logged - {pid for (pid,) in db.query(_P.player_id).filter(_P.player_id.in_(logged))}
+    bio = [c.name for c in _P.__table__.columns if c.name in _B.__table__.columns and not c.name.startswith("heat_")]
+    for b in db.query(_B).filter(_B.player_id.in_(missing)).order_by(_B.player_id):
+        db.add(_P(**{**{c: getattr(b, c) for c in bio}, "position": "P"}))
+        log.info("[pitchers] %s (%s) pitched in %s: added his pitcher record", b.name, b.player_id, season)
+    if missing:
+        db.commit()
+    return sorted(logged | {pid for (pid,) in db.query(_PitcherSeason.player_id).distinct()})
+
+
 def _carried_over_pitching(db, season: int) -> dict[int, dict]:
     """{player_id: last year's line} for players with NO pitching game log in `season`.
     BDL answers with a player's most recent pitching season whatever year is asked for,
@@ -6691,6 +6708,9 @@ def _aggregate_batting_window(games: list[dict]) -> dict:
         slg = None
     if "SB" in unknown:
         s["SB"] = None
+    for k in ("SO", "RBI"):      # blank in Retrosheet for many 1898-1915 games
+        if any(g.get(k) is None for g in games):
+            s[k] = None
     ops = round(obp + slg, 3) if (obp is not None and slg is not None) else None
 
     return {
@@ -6709,7 +6729,9 @@ def _aggregate_pitching_window(games: list[dict]) -> dict:
     s = {k: sum((g.get(k) or 0) for g in games) for k in
          ("H", "R", "ER", "BB", "SO", "HR")}
 
-    era     = round(s["ER"] * 9 / ip_dec, 2) if ip_dec > 0 else None
+    if any(g.get("ER") is None for g in games):
+        s["ER"] = None           # not recorded for most 1903-1909 games: no ERA either
+    era     = round(s["ER"] * 9 / ip_dec, 2) if ip_dec > 0 and s["ER"] is not None else None
     whip    = round((s["BB"] + s["H"]) / ip_dec, 2) if ip_dec > 0 else None
     k_per9  = round(s["SO"] * 9 / ip_dec, 2) if ip_dec > 0 else None
     bb_per9 = round(s["BB"] * 9 / ip_dec, 2) if ip_dec > 0 else None

@@ -102,9 +102,17 @@ def _i(v) -> int:
             return 0
 
 
+def _pitch_count(r: dict, col: str):
+    """P_PITCH / P_STRIKE, or None where the file's 0 pitches can't be a count: he faced
+    a batter (Retrosheet writes 0 for ~700 outings, most in 1999)."""
+    if _io(r.get("P_PITCH")) == 0 and _i(r.get("P_TBF")) > 0:
+        return None
+    return _io(r.get(col))
+
+
 def _io(v):
-    """int-or-None — for era-gated fields (pitches/strikes) where an unrecorded
-    value should stay NULL, not read as 0."""
+    """int-or-None — for fields Retrosheet leaves blank where they weren't recorded
+    (pitches, strikes; ER, batters' SO and RBI before 1916), which stay NULL, never 0."""
     if v in (None, ""):
         return None
     try:
@@ -270,8 +278,8 @@ def _ingest_year(year: int, bridge: dict, state, lock,
                 "team_score": team_score, "opp_score": opp_score,
                 "PA": pa, "AB": _i(r.get("B_AB")), "R": _i(r.get("B_R")), "H": _i(r.get("B_H")),
                 "doubles": _i(r.get("B_2B")), "triples": _i(r.get("B_3B")), "HR": _i(r.get("B_HR")),
-                "RBI": _i(r.get("B_RBI")), "BB": _i(r.get("B_BB")), "IBB": _i(r.get("B_IBB")),
-                "SO": _i(r.get("B_SO")), "SB": _i(r.get("B_SB")), "CS": _i(r.get("B_CS")),
+                "RBI": _io(r.get("B_RBI")), "BB": _i(r.get("B_BB")), "IBB": _i(r.get("B_IBB")),
+                "SO": _io(r.get("B_SO")), "SB": _i(r.get("B_SB")), "CS": _i(r.get("B_CS")),
                 "HBP": _i(r.get("B_HP")), "SF": _i(r.get("B_SF")), "GIDP": _i(r.get("B_GDP")),
                 "SH": _i(r.get("B_SH")), "LOB": None,   # per-player LOB not in daybyday
                 # slot 0 is kept AS 0, not coerced to NULL or 1: it is the
@@ -289,10 +297,10 @@ def _ingest_year(year: int, bridge: dict, state, lock,
                 "opponent": r.get("opponent.key"), "home_away": ha,
                 "result": _pitcher_decision(r),
                 "IP": round(_i(r.get("P_OUT")) / 3, 3), "H": _i(r.get("P_H")),
-                "R": _i(r.get("P_R")), "ER": _i(r.get("P_ER")), "BB": _i(r.get("P_BB")),
+                "R": _i(r.get("P_R")), "ER": _io(r.get("P_ER")), "BB": _i(r.get("P_BB")),
                 "SO": _i(r.get("P_SO")), "HR": _i(r.get("P_HR")), "HBP": _i(r.get("P_HP")),
                 "WP": _i(r.get("P_WP")),
-                "pitches": _io(r.get("P_PITCH")), "strikes": _io(r.get("P_STRIKE")),
+                "pitches": _pitch_count(r, "P_PITCH"), "strikes": _pitch_count(r, "P_STRIKE"),
                 # Stored on the PITCHING row as well as the batting one. `seq`
                 # orders a staff by appearance, and the batting side cannot be
                 # relied on for it: from 2022 the appearance gate above drops a
