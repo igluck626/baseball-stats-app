@@ -715,6 +715,7 @@ def _nightly_phase(
         bdl_id_map = data_service._without_shared_bdl_ids(
             bdl_id_map, data_service._shared_bdl_ids(db), phase_name)
         debut_map:  dict[int, int | None] = {r.player_id: r.mlb_debut for r in bio_rows}
+        last_year_lines = data_service._carried_over_pitching(db, current_year) if bio_model is Pitcher else {}
 
     # Bulk BDL fetch — same call shape as the cron-mode nightly's
     # _update_batters / _update_pitchers helpers. Collapses the
@@ -738,7 +739,9 @@ def _nightly_phase(
                 bdl_stats=bdl_stats,
                 mlb_debut=debut_map.get(player_id),
             )
-            if entry is None:
+            # None: nothing to write. Carried over: last year's pitching line again, for a man
+            # who hasn't pitched this year.
+            if entry is None or data_service._is_carried_over(entry, last_year_lines.get(player_id)):
                 with _nightly_lock:
                     _nightly_state["skipped"] += 1
                 continue

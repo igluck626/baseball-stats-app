@@ -89,6 +89,41 @@ check("the same line, no game this year → skipped", ds._is_carried_over(same, 
 check("the same line, but he did pitch this year → kept", not ds._is_carried_over(same, last.get(14)))
 check("a different line → kept", not ds._is_carried_over({**same, "ER": 2}, last.get(13)))
 
+# The same, through the two jobs that write season rows on the server: the nightly's own loop
+# (main._nightly_phase) and the afternoon catch-up. balldontlie's answer is stubbed.
+import main  # noqa: E402
+import nightly_update as nu  # noqa: E402
+with connection.get_session() as db:
+    for pid, bdl in ((13, 913), (14, 914), (16, 916)):
+        db.get(Pitcher, pid).bdl_id = bdl
+    db.commit()
+_old = {"pitching_gp": 1, "pitching_gs": 0, "pitching_w": 0, "pitching_l": 0, "pitching_sv": 0, "pitching_ip": 1.0,
+        "pitching_h": 5, "pitching_er": 6, "pitching_bb": 2, "pitching_k": 0, "pitching_hr": 1}
+_saved = (ds._fetch_bdl_batch_stats, ds._get_bdl_key)
+ds._fetch_bdl_batch_stats = lambda ids, season: {b: dict(_old) for b in ids}
+ds._get_bdl_key = lambda: "test"
+_seasons = lambda: {r.player_id for r in connection.get_session().__enter__().query(PitcherSeason).filter_by(year=Y)}
+_before = _seasons()
+
+
+def _clear():
+    with connection.get_session() as db:
+        db.query(PitcherSeason).filter(PitcherSeason.year == Y, PitcherSeason.player_id.in_([13, 14, 16])).delete()
+        db.commit()
+
+
+for job, run in (
+        ("nightly", lambda: main._nightly_phase(lambda db: [13, 14, 16], nu.crud.save_pitcher_seasons, nu._build_current_pitcher_entry,
+                                                ds._parse_bdl_pitcher_row, "pitchers", Pitcher, Y)),
+        ("catch-up", nu.run_catchup_update)):
+    run()
+    wrote = _seasons() - _before
+    # 13: last year's line, no game this year. 14: the same line but he has pitched this year.
+    # 16: no season last year, so the line can only be this year's.
+    check(f"{job}: last year's line isn't saved as this year's; the other two are", wrote == {14, 16}, wrote)
+    _clear()
+ds._fetch_bdl_batch_stats, ds._get_bdl_key = _saved
+
 print("careers")
 ds._DISPLAY_SEASON.update(year=None, at=0)
 c = ds.get_career_stats(1)

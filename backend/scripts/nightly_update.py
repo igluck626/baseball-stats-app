@@ -965,6 +965,7 @@ def run_catchup_update() -> dict:
     pit_bdl_map: dict[int, int]          = {r.player_id: int(r.bdl_id) for r in pit_bio}
     with connection.get_session() as db:
         _shared = data_service._shared_bdl_ids(db)
+        last_year_lines = data_service._carried_over_pitching(db, current_year)
     bat_bdl_map = data_service._without_shared_bdl_ids(bat_bdl_map, _shared, "catchup batters")
     pit_bdl_map = data_service._without_shared_bdl_ids(pit_bdl_map, _shared, "catchup pitchers")
     pit_debut_map: dict[int, int | None] = {r.player_id: r.mlb_debut   for r in pit_bio}
@@ -1061,7 +1062,10 @@ def run_catchup_update() -> dict:
                                 bdl_stats=bdl_stats,
                                 mlb_debut=pit_debut_map.get(player_id),
                             )
-                            if entry is not None:
+                            if entry is not None and data_service._is_carried_over(
+                                    entry, last_year_lines.get(player_id)):
+                                counts["already_current"] += 1      # last year's line again
+                            elif entry is not None:
                                 crud.save_pitcher_seasons(db, player_id, [entry])
                                 counts["updated"] += 1
                             else:
