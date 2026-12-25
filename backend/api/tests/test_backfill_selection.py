@@ -160,14 +160,13 @@ class TestPitcherEntryDecimalIPAndFIP(unittest.TestCase):
         # IP stored DECIMAL (75.333), NOT the raw notation 75.1.
         self.assertEqual(e["IP"], 75.333)
         self.assertNotEqual(e["IP"], 75.1)
-        # FIP computed from the REGULAR-season components (HBP=0).
-        self.assertEqual(e["FIP"], ds._fip(1, 17, 0, 103, 75.333))
-        self.assertIsNotNone(e["FIP"])
+        # No FIP: the season line has no HBP (recalculate_pitching_fip sets it).
+        self.assertNotIn("FIP", e)
         # Selection still picked regular (74 G), not postseason (9 G).
         self.assertEqual(e["G"], 74)
 
-    def test_reproduces_2026_fip_1_98(self):
-        # 2026 shape (40.1 notation -> 40.333; HR 3, BB 10, SO 57) -> FIP 1.98.
+    def test_2026_shape_has_no_fip(self):
+        # 2026 shape (40.1 notation -> 40.333); FIP waits for HBP.
         self._stub_bdl(regular={
             "postseason": False, "team_name": "Guardians",
             "pitching_ip": 40.1, "pitching_gp": 38, "pitching_hr": 3,
@@ -176,7 +175,7 @@ class TestPitcherEntryDecimalIPAndFIP(unittest.TestCase):
         })
         e = ds._build_backfill_pitcher_entry(841, 2026)
         self.assertEqual(e["IP"], 40.333)
-        self.assertEqual(e["FIP"], 1.98)
+        self.assertNotIn("FIP", e)
 
     def test_fip_guard_no_divide_by_zero(self):
         # _fip returns None for None/0 IP (the ip_dec guard) — never raises.

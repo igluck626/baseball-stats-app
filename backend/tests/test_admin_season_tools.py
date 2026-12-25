@@ -43,6 +43,7 @@ class _Q:
     def __init__(self, first=None): self._first = first
     def filter(self, *a): return self
     def first(self): return self._first
+    def all(self): return []
     def delete(self, **kw): return 0
     def count(self): return 0
 
@@ -114,7 +115,7 @@ try:
     print("stub rows")
     db = _DB()
     patched(db)
-    main.admin_reset_player_season(1, season=2026, team_code="ATH")
+    main.admin_reset_player_season(1, season=main.data_service._current_year(), team_code="ATH")
     check("reset-player-season stub says 'bdl'", len(db.added) == 1 and db.added[0].source == "bdl",
           [getattr(r, "source", None) for r in db.added])
     db = _DB()

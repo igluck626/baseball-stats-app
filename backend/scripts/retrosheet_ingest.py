@@ -93,6 +93,12 @@ def _load_league_map(db) -> dict:
     for t in db.query(TeamSeason.team_id, TeamSeason.year, TeamSeason.league).all():
         if t.league:
             out[(t.team_id, t.year)] = t.league
+    # Clubs team_seasons (Lahman) lists under another code. Without these a new row got no
+    # league and dropped off the AL and NL boards.
+    for retro, lahman in (("MLN", "ML1"), ("MIL", "ML4"), ("ANA", "LAA"), ("WSN", "WAS")):
+        for (team, year), lg in list(out.items()):
+            if team == lahman:
+                out.setdefault((retro, year), lg)
     return out
 
 

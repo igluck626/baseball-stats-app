@@ -381,6 +381,7 @@ def _update_pitchers(current_year: int) -> tuple[int, int, list[int]]:
         bdl_id_map = data_service._without_shared_bdl_ids(
             bdl_id_map, data_service._shared_bdl_ids(db), "pitchers")
         debut_map:  dict[int, int | None] = {r.player_id: r.mlb_debut for r in bio_rows}
+        last_year_lines = data_service._carried_over_pitching(db, current_year)
     bdl_mapped = sum(1 for v in bdl_id_map.values() if v is not None)
     log.info(
         f"{len(pitcher_ids)} pitchers in database "
@@ -421,7 +422,8 @@ def _update_pitchers(current_year: int) -> tuple[int, int, list[int]]:
                     bdl_stats=bdl_stats,
                     mlb_debut=debut_map.get(player_id),
                 )
-                if entry is None:
+                # Last year's line again, for a man who hasn't pitched this year.
+                if entry is None or data_service._is_carried_over(entry, last_year_lines.get(player_id)):
                     skipped += 1
                     continue
                 batch_entries.append((player_id, entry))

@@ -1,5 +1,6 @@
 import datetime
 import re
+import unicodedata
 from typing import Optional
 
 from sqlalchemy import func, or_
@@ -88,15 +89,45 @@ def save_player(db: Session, player_info: dict) -> None:
 SEARCH_LIMIT = 50
 
 
+# Name search ignores accents, periods, apostrophes (straight or curly), hyphens and the space
+# between initials, on both sides: "Ronald Acuna" finds Acuña, "José Ramírez" finds Jose Ramirez,
+# "J.D." / "JD" / "J. D." are one name, and an iPhone's curly ’ finds O'Neill. For MATCHING only —
+# a stored name is never changed. Postgres does its side with translate() and regexp_replace(), so
+# no extension is needed; `normalize_name` must do exactly the same to the query.
+_FOLD = {"ø": "o", "ł": "l", "đ": "d", "ð": "d", "ı": "i"}
+for _cp in (*range(0xC0, 0x180), *range(0x1E00, 0x1F00)):
+    _base = unicodedata.normalize("NFKD", chr(_cp).lower())[0]
+    if _base.isascii() and _base.isalpha():
+        _FOLD[chr(_cp)] = _base
+_FOLD["-"] = _FOLD["\u2010"] = _FOLD["\u2011"] = _FOLD["\u2013"] = " "
+_DROPPED = ".'\u2019\u2018\u02bc`"
+_FOLD_FROM = "".join(_FOLD) + _DROPPED      # translate() deletes a character with no counterpart
+_FOLD_TO = "".join(_FOLD.values())
+_INITIALS = r"\m([a-z]) (?=[a-z]( |$))"      # "j d martinez" -> "jd martinez"
+
+
+def normalize_name(name: str) -> str:
+    """The query's side of the search match (see _FOLD)."""
+    # NFC first: an "é" typed as e + combining accent is one character in the table.
+    s = unicodedata.normalize("NFC", name).lower()
+    s = "".join(_FOLD.get(c, "" if c in _DROPPED else c) for c in s)
+    return re.sub(r"\b([a-z]) (?=[a-z]( |$))", r"\1", " ".join(s.split()))
+
+
+def _normalized(col):
+    """The stored name's side: the same folding, in SQL."""
+    return func.regexp_replace(func.translate(func.lower(col), _FOLD_FROM, _FOLD_TO), _INITIALS, r"\1", "g")
+
+
 def _search_terms(name: str) -> list[str]:
     """The words of a name query long enough to filter on (2+ characters), with LIKE's own
-    wildcards escaped. One-letter words ("A J") are dropped — and a query made only of them
+    wildcards escaped. One-letter words are dropped (initials are joined first: "A J" is "aj") — and a query made only of them
     has no terms, so it matches nobody rather than every player in the database."""
     # Name suffixes are dropped too: our names carry none ("Ken Griffey"), so "Ken Griffey Jr"
     # required a "Jr" no row has and found nobody.
-    suffixes = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+    suffixes = {"jr", "sr", "ii", "iii", "iv"}
     return [p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            for p in name.strip().split() if len(p) > 1 and p.lower() not in suffixes]
+            for p in normalize_name(name).split() if len(p) > 1 and p.lower() not in suffixes]
 
 
 ACTIVE_BOOST = 25          # career WAR points added for a player who played in the current season
@@ -122,14 +153,15 @@ def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT, 
     if not terms:
         return []
     q = db.query(model)
+    folded = _normalized(model.name)
     for t in terms:
-        q = q.filter(model.name.ilike(f"%{t}%", escape="\\"))
+        q = q.filter(folded.like(f"%{t}%", escape="\\"))
     first = terms[0]
     # Exact only for a full name (2+ words): a one-word "smith" equalling a record known only as
     # "Smith" put old one-name rows above every Smith anyone means.
     from sqlalchemy import false
-    exact = (func.lower(model.name) == name.strip().lower()) if len(terms) >= 2 else false()
-    starts = or_(model.name.ilike(f"{first}%", escape="\\"), model.name.ilike(f"% {first}%", escape="\\"))
+    exact = (folded == normalize_name(name)) if len(terms) >= 2 else false()
+    starts = or_(folded.like(f"{first}%", escape="\\"), folded.like(f"% {first}%", escape="\\"))
     from sqlalchemy import case, literal_column
     t = model.__tablename__
     # The latest season with games, batting or pitching (a correlated subquery on the bio row).

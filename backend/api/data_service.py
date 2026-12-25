@@ -574,6 +574,10 @@ def _latest_team_info(
     if not rows:
         return None, None, None
     latest = max(rows, key=lambda r: r.year or 0)
+    # The row may be the new season's roster placeholder (team only, from Jan 1):
+    # right for his club, but not a season he has played — so never past the
+    # season shown as current. A man who missed that season still reads active.
+    latest_year = min(latest.year, display_season()) if latest.year else latest.year
     team = latest.team
     # bref / bwar can emit multi-stint aggregate rows for traded
     # players ("Minnesota,New York" or "MIN,NYY") where the team
@@ -583,7 +587,7 @@ def _latest_team_info(
     # of bailing to NULL on the multi-team string.
     if team and "," in team:
         team = team.split(",")[-1].strip()
-    return team, _resolve_team_code(team, latest.league), latest.year
+    return team, _resolve_team_code(team, latest.league), latest_year
 
 
 # Position values that mark a batter row as a "phantom" — i.e. the player
@@ -1093,7 +1097,7 @@ def _season_leaders(
 
     leaders: dict[str, str] = {}
     eps = 1e-9
-    for api_label, column_name, _, _ in catalog:
+    for api_label, column_name, best, _ in catalog:
         # The season dict is built from the DB row, so key under the
         # column name. AVG / 2B / 3B store as BA / doubles / triples.
         raw_value = season.get(column_name)
@@ -1102,6 +1106,10 @@ def _season_leaders(
         try:
             v = float(raw_value)
         except (TypeError, ValueError):
+            continue
+        # A league-high of 0 means nobody recorded the stat (sacrifice flies
+        # before 1954), not that everyone led in it.
+        if best == "max" and v == 0:
             continue
         majors_v = majors_extremes.get(api_label)
         league_v = league_extremes.get(api_label)
@@ -1168,6 +1176,12 @@ def recalculate_current_season_leaders(year: Optional[int] = None) -> dict:
     }
 
 
+def _played_season(row) -> bool:
+    """False for a roster placeholder: a season row with a team and no games
+    (`_apply_team_to_season_rows`), which is not a season of anyone's career."""
+    return any((getattr(row, c, None) or 0) > 0 for c in ("G", "PA", "AB", "IP"))
+
+
 def get_career_stats(player_id: int) -> Optional[dict]:
     """Return season-by-season batting stats for a player's career, from DB only."""
     if not connection.db_available():
@@ -1177,7 +1191,7 @@ def get_career_stats(player_id: int) -> Optional[dict]:
         rows = crud.get_player_seasons(db, player_id)
         if not rows:
             return None
-        seasons = [_db_row_to_season(r) for r in sorted(rows, key=lambda r: r.year)]
+        seasons = [_db_row_to_season(r) for r in sorted(rows, key=lambda r: r.year) if _played_season(r)]
         war_source.apply_to_seasons(db, player_id, seasons, "hit")
         player = crud.get_player(db, player_id)
         name = player.name if player else None
@@ -1272,7 +1286,8 @@ def _batting_career_totals(seasons: list[dict]) -> dict:
     if obp_den > 0 and not unknown_obp:
         totals["OBP"] = round((h + bb + hbp) / obp_den, 3)
     if totals.get("OBP") is not None and totals.get("SLG") is not None:
-        totals["OPS"] = round(totals["OBP"] + totals["SLG"], 3)
+        # From the unrounded parts: .374 + .555 can be .928.
+        totals["OPS"] = round((h + bb + hbp) / obp_den + tb / ab, 3)
 
     # PA-weighted career OPS+ across seasons that have one. Bref's
     # actual career OPS+ formula uses career-level OBP/SLG vs PA-
@@ -1389,7 +1404,7 @@ def get_career_pitching_stats(player_id: int) -> Optional[dict]:
         rows = crud.get_pitcher_seasons(db, player_id)
         if not rows:
             return None
-        seasons = [_db_pitcher_row_to_season(r) for r in sorted(rows, key=lambda r: r.year)]
+        seasons = [_db_pitcher_row_to_season(r) for r in sorted(rows, key=lambda r: r.year) if _played_season(r)]
         war_source.apply_to_seasons(db, player_id, seasons, "pit")
         pitcher = crud.get_pitcher(db, player_id)
         name = pitcher.name if pitcher else None
@@ -4691,11 +4706,6 @@ def _build_backfill_pitcher_entry(bdl_id: Optional[int], year: int) -> Optional[
     # renders notation for display (`formatIP`). `_safe_rate` would persist the
     # raw notation (the bug that made 2024/2025 display "75.0"/"73.1").
     ip_dec = _ip_str_to_decimal(s.get("pitching_ip"))
-    # FIP components — default a missing count to 0 for the formula ONLY (the
-    # stored HR/BB/SO cells below keep their None-preserving mapping unchanged).
-    fip_hr = _to_int(s.get("pitching_hr")) or 0
-    fip_bb = _to_int(s.get("pitching_bb")) or 0
-    fip_so = _to_int(s.get("pitching_k"))  or 0
 
     entry: dict = {
         "year":   year,
@@ -4714,10 +4724,8 @@ def _build_backfill_pitcher_entry(bdl_id: Optional[int], year: int) -> Optional[
         "ERA":    _round_or_none(_safe_rate(s.get("pitching_era")), 2),
         "WHIP":   _round_or_none(_safe_rate(s.get("pitching_whip")), 2),
         "K_per9": _round_or_none(_safe_rate(s.get("pitching_k_per_9")), 2),
-        # FIP from components, HBP=0 (matches the nightly current-year build,
-        # which reproduces 2026's 1.98). `_fip` returns None when ip_dec is
-        # None/0, so no divide-by-zero.
-        "FIP":    _fip(fip_hr, fip_bb, 0, fip_so, ip_dec),
+        # No FIP: the season line has no HBP, and FIP without it is wrong.
+        # `recalculate_pitching_fip` sets it once the game logs supply HBP.
     }
     if team_code:
         entry["team"] = team_code
@@ -5449,6 +5457,45 @@ def recalculate_pitching_counting(
         season_table="pitcher_seasons", gamelog_table="pitching_gamelogs",
         fields=_PITCHING_COUNTING_FIELDS,
     )
+
+
+def recalculate_pitching_fip(db, season: int, player_id: Optional[int] = None) -> int:
+    """FIP on `pitcher_seasons` for the CURRENT season, from the stored HR, BB, HBP,
+    SO and IP. Run it after `recalculate_pitching_counting`, which supplies HBP (BDL's
+    season line has none — FIP built from that line alone left hit batters out of every
+    2026 figure). An unknown component makes FIP unknown. Past seasons are left alone.
+    Returns rows updated. Caller owns the session/commit."""
+    if season < _current_year():
+        return 0
+    q = db.query(_PitcherSeason).filter(_PitcherSeason.year == season, _PitcherSeason.IP > 0)
+    if player_id is not None:
+        q = q.filter(_PitcherSeason.player_id == player_id)
+    updated = 0
+    for r in q.all():
+        parts = (r.HR, r.BB, r.HBP, r.SO)
+        r.FIP = None if None in parts else _fip(*parts, float(r.IP))
+        updated += 1
+    return updated
+
+
+def _carried_over_pitching(db, season: int) -> dict[int, dict]:
+    """{player_id: last year's line} for players with NO pitching game log in `season`.
+    BDL answers with a player's most recent pitching season whatever year is asked for,
+    so a hitter who pitched once last year gets that line again as this year's."""
+    from sqlalchemy import text as _text
+    rows = db.execute(_text(
+        'SELECT player_id, "G", "IP", "ER", "H", "BB", "SO" FROM pitcher_seasons p WHERE year = :y AND "IP" > 0 '
+        "AND NOT EXISTS (SELECT 1 FROM pitching_gamelogs g WHERE g.player_id = p.player_id AND g.season = :s)"),
+        {"y": season - 1, "s": season}).mappings().all()
+    return {r["player_id"]: dict(r) for r in rows}
+
+
+def _is_carried_over(entry: dict, last: Optional[dict]) -> bool:
+    """True when `entry` is last year's line again (see `_carried_over_pitching`)."""
+    if not last or entry.get("IP") is None:
+        return False
+    return (abs(float(entry["IP"]) - float(last["IP"])) < 0.01
+            and all(entry.get(k) == last[k] for k in ("G", "ER", "H", "BB", "SO")))
 
 
 def recalculate_batting_rates(db, season: int, player_id: Optional[int] = None) -> int:
@@ -7600,12 +7647,20 @@ def _leaderboard_all_time(
 # Career rate stats — these compute from aggregated counting stats
 # instead of pulling a season column. Set per role so the dispatcher
 # knows when to apply the career PA/IP qualifier.
-_CAREER_BATTING_RATE_STATS  = {"AVG", "OBP", "SLG", "OPS", "wOBA", "K%", "BB%", "ISO"}
-_CAREER_PITCHING_RATE_STATS = {"ERA", "WHIP", "FIP"}
-# OPS+ / ERA+ are intentionally NOT career-supported — they're league/park
-# normalized and a career figure needs a PA/IP-weighted average of season
-# values, not a sum-based formula. They work in Season / All-Time only;
-# selecting them in Career mode yields an empty board (no crash).
+_CAREER_BATTING_RATE_STATS  = {"AVG", "OBP", "SLG", "OPS", "OPS+", "wOBA", "K%", "BB%", "ISO"}
+_CAREER_PITCHING_RATE_STATS = {"ERA", "ERA+", "WHIP", "FIP", "SO/9", "BB/9"}
+# OPS+ / ERA+ are the player page's career figures: season values averaged by PA
+# (OPS+) or by earned runs (ERA+), and unknown for a career with a season that
+# has none (see `_batting_career_totals` / `_pitching_career_totals`).
+
+
+def _plus_career_columns(table, plus, weight, active):
+    """(weighted sum, weight sum, 1 if a season's figure is missing) for a career OPS+ / ERA+."""
+    known = and_(plus.isnot(None), weight > 0)
+    missing = and_(plus.is_(None), active, func.coalesce(table.league, "").notin_(_NO_PLUS_LEAGUES))
+    return (func.sum(case((known, plus * weight), else_=0)).label("plus_num"),
+            func.sum(case((known, weight), else_=0)).label("plus_den"),
+            func.max(case((missing, 1), else_=0)).label("plus_unknown"))
 
 
 # Career leaderboard cache. The career aggregation is the most
@@ -7741,6 +7796,9 @@ def _leaderboard_career(
                 # max(year) gives us the player's most-recent season —
                 # used downstream to surface a "current team" label.
                 func.max(_PlayerSeason.year).label("last_year"),
+                # Strikeouts nobody recorded (parts of 1871-1912): no career K%.
+                func.max(case((and_(_PlayerSeason.SO.is_(None), _PlayerSeason.PA > 0), 1), else_=0)).label("so_unknown"),
+                *_plus_career_columns(_PlayerSeason, _PlayerSeason.OPS_plus, _PlayerSeason.PA, _PlayerSeason.AB > 0),
             ]
         else:
             agg_columns = [
@@ -7759,6 +7817,8 @@ def _leaderboard_career(
                 func.sum(_PitcherSeason.ER).label("ER"),
                 _career_sum_known(_PitcherSeason, _PitcherSeason.HBP).label("HBP"),   # for career FIP
                 func.max(_PitcherSeason.year).label("last_year"),
+                *_plus_career_columns(_PitcherSeason, _PitcherSeason.ERA_plus, _PitcherSeason.ER,
+                                      and_(_PitcherSeason.IP > 0, _PitcherSeason.ER > 0)),
             ]
 
         # A traded season on a team / league board counts only its clubs inside the filter (club_boards).
@@ -7870,6 +7930,7 @@ _CAREER_NEEDS = {
     "K%": ("PA", "SO"), "BB%": ("PA", "BB"),
     "wOBA": ("AB", "H", "doubles", "triples", "HR", "BB", "IBB", "HBP", "SF"),
     "2B": ("doubles",), "3B": ("triples",),
+    "SO/9": ("IP", "SO"), "BB/9": ("IP", "BB"),
     "ERA": ("IP", "ER"), "WHIP": ("IP", "BB", "H"), "FIP": ("IP", "HR", "BB", "HBP", "SO"),
 }
 
@@ -7890,10 +7951,12 @@ def _add_club_lines_to_careers(agg_rows, lines, *, stat, is_batter):
         ns = by_pid.get(pid)
         if ns is None:
             ns = types.SimpleNamespace(player_id=pid, last_year=None,
-                                       **{c: 0 for c in parts_map}, WAR=None, oWAR=None, dWAR=None)
+                                       **{c: 0 for c in parts_map}, WAR=None, oWAR=None, dWAR=None,
+                                       so_unknown=0, plus_num=0, plus_den=0, plus_unknown=0)
             by_pid[pid] = ns
         p = ln["parts"]
-        if any(p.get(parts_map.get(c, c)) is None for c in needs if c in parts_map):
+        # No club line carries an OPS+ / ERA+, so a career over one can't be known.
+        if stat in ("OPS+", "ERA+") or any(p.get(parts_map.get(c, c)) is None for c in needs if c in parts_map):
             unknown.add(pid)
         for col, part in parts_map.items():
             v = p.get(part)
@@ -7911,6 +7974,12 @@ def _add_club_lines_to_careers(agg_rows, lines, *, stat, is_batter):
             ns.last_year = ln["year"]
             ns.last_club = (ln["team"], ln["league"])
     return list(by_pid.values()), unknown
+
+
+def _career_plus_value(agg) -> Optional[float]:
+    if agg.plus_unknown or not agg.plus_den:
+        return None
+    return round(float(agg.plus_num) / float(agg.plus_den), 1)
 
 
 def _career_value(agg, stat: str, is_batter: bool) -> Optional[float]:
@@ -7942,7 +8011,11 @@ def _career_value(agg, stat: str, is_batter: bool) -> Optional[float]:
             slg = _career_value(agg, "SLG", True)
             ba  = _career_value(agg, "AVG", True)
             return (slg - ba) if (slg is not None and ba is not None) else None
+        if stat == "OPS+":
+            return _career_plus_value(agg)
         if stat == "K%":
+            if agg.so_unknown:
+                return None
             pa = agg.PA or 0
             return (agg.SO or 0) / pa if pa else None
         if stat == "BB%":
@@ -7969,6 +8042,11 @@ def _career_value(agg, stat: str, is_batter: bool) -> Optional[float]:
         return float(raw) if raw is not None else None
 
     # Pitcher
+    if stat == "ERA+":
+        return _career_plus_value(agg)
+    if stat in ("SO/9", "BB/9"):
+        ip = float(agg.IP or 0)
+        return float((agg.SO if stat == "SO/9" else agg.BB) or 0) * 9.0 / ip if ip else None
     if stat == "ERA":
         ip = float(agg.IP or 0)
         return (float(agg.ER or 0) * 9.0) / ip if ip else None
@@ -8086,12 +8164,14 @@ def _build_pitcher_season_entry(
             so  = mlb_api_stats.get("SO") or 0
             bb  = mlb_api_stats.get("BB") or 0
             hr  = mlb_api_stats.get("HR") or 0
-            hbp = mlb_api_stats.get("HBP") or 0
+            hbp = mlb_api_stats.get("HBP")
             if "K_per9" not in entry:
                 entry["K_per9"] = round(so * 9 / ip_dec, 2)
             entry["BB_per9"] = round(bb * 9 / ip_dec, 2)
             entry["HR_per9"] = round(hr * 9 / ip_dec, 2)
-            if "FIP" not in entry:
+            # Only with a known HBP. BDL's season line has none, so the nightly's
+            # FIP comes from `recalculate_pitching_fip`, after the game logs fill HBP.
+            if "FIP" not in entry and hbp is not None:
                 entry["FIP"] = _fip(hr, bb, hbp, so, ip_dec)
 
     return entry

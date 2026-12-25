@@ -41,6 +41,8 @@ eng = connection._engine
 Base.metadata.create_all(eng, tables=[t.__table__ for t in (Player, Pitcher, PlayerSeason, PitcherSeason, WarSeason)]
                          + [Base.metadata.tables[n] for n in ('player_hof',)])
 BATTERS = [(1, "Joe Oldtimer", 1890), (2, "Connor Joe", 2026), (3, "Bojo Middle", 2026), (4, "Ken Griffey", 1999),
+           (30, "Ronald Acuña", 2026), (31, "J. D. Martinez", 2024), (32, "Jose Ramirez", 2020), (33, "Tyler O'Neill", 2026),
+           (34, "Hyun Jin Ryu", 2023), (35, "CC Sabathia", 2019), (36, "Pete Crow-Armstrong", 2026),
            (5, "Smith", 1921), (6, "Will Smith", 2026), (7, "Joe 100%_Sign", 2000)]
 PITCHERS = [(20, "Jose Pitcher", 2025), (6, "Will Smith", 2026)]
 with eng.begin() as c:
@@ -84,6 +86,21 @@ check("a one-word query isn't an exact match for a one-name record, and a two-wa
       "Will Smith (5+6+25 = 36) before 'Smith' (30)", sm.index("Will Smith") < sm.index("Smith"), sm)
 check("name suffixes are ignored: 'Ken Griffey Jr' finds Ken Griffey", names("Ken Griffey Jr") == ["Ken Griffey"])
 check("LIKE wildcards are literal: '100%_' finds only the name that has them", names("100%_") == ["Joe 100%_Sign"], names("100%_"))
+
+print("accents, initials, apostrophes, hyphens")
+for q, want in (("Ronald Acuna", "Ronald Acuña"), ("Acuña", "Ronald Acuña"), ("acun\u0303a", "Ronald Acuña"),
+                ("J.D. Martinez", "J. D. Martinez"), ("JD Martinez", "J. D. Martinez"), ("J D Martinez", "J. D. Martinez"),
+                ("J. D. Martinez", "J. D. Martinez"), ("José Ramírez", "Jose Ramirez"), ("Jose Ramirez", "Jose Ramirez"),
+                ("Tyler O\u2019Neill", "Tyler O'Neill"), ("oneill", "Tyler O'Neill"), ("O'Neill", "Tyler O'Neill"),
+                ("Hyun-Jin Ryu", "Hyun Jin Ryu"), ("C.C. Sabathia", "CC Sabathia"),
+                ("Crow Armstrong", "Pete Crow-Armstrong"), ("Crow-Armstrong", "Pete Crow-Armstrong")):
+    check(f"{q!r} finds {want}", names(q) == [want], names(q)[:4])
+with eng.connect() as c:
+    odd = "ÁÉÍÓÚÑÜŞČŁØ É. Ö-ü O\u2019x J. T. y"
+    from sqlalchemy import select, literal
+    got = c.execute(select(crud._normalized(literal(odd)))).scalar()
+check("the database folds a name exactly as Python folds the query", " ".join(got.split()) == crud.normalize_name(odd),
+      (got, crud.normalize_name(odd)))
 
 print("errors")
 import main  # noqa: E402

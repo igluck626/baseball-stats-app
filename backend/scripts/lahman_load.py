@@ -1436,6 +1436,16 @@ def _load_teams(
 # join against franchise history happens at read time in
 # `crud.get_series_post_by_team`.
 
+# Results SeriesPost.csv has wrong, (year, round) -> (wins, losses, ties), each counted from the
+# series' own games: the 2013 World Series went six games, and three early ones had a tie.
+SERIES_POST_CORRECTIONS = {
+    (2013, "WS"): (4, 2, 0),
+    (1907, "WS"): (4, 0, 1),
+    (1912, "WS"): (4, 3, 1),
+    (1922, "WS"): (4, 0, 1),
+}
+
+
 def _load_series_post(
     state: Optional[dict] = None,
     lock: Optional[threading.Lock] = None,
@@ -1460,6 +1470,9 @@ def _load_series_post(
                 "losses":           _i_or_none_safe(row.get("losses")),
                 "ties":             _i_or_none_safe(row.get("ties")),
             })
+            fixed = SERIES_POST_CORRECTIONS.get((year, row["round"]))
+            if fixed:
+                rows[-1].update(zip(("wins", "losses", "ties"), fixed))
 
     log.info(f"  saving {len(rows):,} series-post rows ...")
     _set_state(state, lock, series_post_rows_total=len(rows))

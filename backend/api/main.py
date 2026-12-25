@@ -920,6 +920,7 @@ def _run_nightly_update() -> None:
         try:
             with connection.get_session() as db:
                 pc_updated = data_service.recalculate_pitching_counting(db, current_year)
+                data_service.recalculate_pitching_fip(db, current_year)   # needs the HBP just summed
                 db.commit()
             log.info(f"[nightly] pitching-counting aggregation done: rows updated={pc_updated}")
         except Exception as exc:
@@ -1064,7 +1065,7 @@ def _run_nightly_update() -> None:
                 for pid in active:
                     rows = _compute_player_leaderboard(pid)
                     db.execute(_sa_text(
-                        "DELETE FROM game_unit_leaderboard WHERE player_id = :pid"), {"pid": pid})
+                        _DELETE_GAMELOG_BOARDS_SQL), {"pid": pid})
                     for r in rows:
                         db.execute(_sa_text(
                             "INSERT INTO game_unit_leaderboard "
@@ -4185,6 +4186,16 @@ def admin_sync_player_team(mlb_id: int):
     return data_service.sync_player_current_team(mlb_id)
 
 
+def _refuse_corrected_seasons(season: int | None, what: str) -> None:
+    """409 for an admin tool aimed at a finished season. Those rows were checked against
+    Lahman and corrected by hand (plate appearances, strikeouts, W-L, rates); these tools
+    would put the old figures back or erase the row."""
+    if season is None or season < data_service._current_year():
+        raise HTTPException(status_code=409, detail=(
+            f"{what} works on the current season only: {season or 'every season'} holds corrected "
+            "figures it would overwrite. Correct a past season with a reviewed, backed-up write."))
+
+
 @app.post("/admin/reset-player-season/{player_id}")
 def admin_reset_player_season(
     player_id: int,
@@ -4211,6 +4222,7 @@ def admin_reset_player_season(
     season trade BDL didn't catch). Resetting wipes the bad stats
     and pins the bio to the correct team while we wait for the
     nightly to re-fill the row."""
+    _refuse_corrected_seasons(season, "reset-player-season")
     if not connection.db_available():
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
 
@@ -4351,6 +4363,7 @@ def admin_recalculate_pitching_counting(
 
     with connection.get_session() as db:
         seasons_updated = data_service.recalculate_pitching_counting(db, season, player_id)
+        data_service.recalculate_pitching_fip(db, season, player_id)
         db.commit()
 
     return {
@@ -4729,6 +4742,7 @@ def admin_recalculate_batting_rates(
 
     if season is None:
         season = data_service._current_year()
+    _refuse_corrected_seasons(season, "recalculate-batting-rates")
 
     with connection.get_session() as db:
         seasons_updated = data_service.recalculate_batting_rates(db, season, player_id)
@@ -4971,6 +4985,11 @@ def admin_reload_player_lahman(player_id: int):
         bbref_id    = (player_row.bbref_id if player_row else pitcher_row.bbref_id)
         has_batter  = player_row  is not None
         has_pitcher = pitcher_row is not None
+        # For a newly added player only: on one who has seasons it would undo the corrections.
+        if any(r.year <= _LAST_CORRECTED_SEASON and data_service._played_season(r)
+               for r in crud.get_player_seasons(db, player_id) + crud.get_pitcher_seasons(db, player_id)):
+            raise HTTPException(status_code=409, detail=(
+                f"player_id {player_id} already has seasons; reload-player-lahman is only for a player with none"))
 
     # Lahman rows are found through the judged bridge, never by bbref_id
     # (see `_judged_lahman_ids`). No judged id, or more than one: load nothing.
@@ -6877,10 +6896,8 @@ def admin_repair_ip_decimals():
 
 @app.post("/admin/reset-db")
 def admin_reset_db():
-    if not connection.db_available():
-        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
-    deleted = reset_db.clear_all()
-    return {"status": "done", "deleted": deleted}
+    """Retired: one call emptied the main stats tables, hand corrections included."""
+    raise HTTPException(status_code=410, detail="reset-db is retired: it would erase every stored season")
 
 
 @app.post("/admin/migrate")
@@ -7022,10 +7039,20 @@ def start_bulk_load():
     return {"status": "started"}
 
 
+# Seasons through here were checked against Lahman and corrected (2026-12). Raise it once a
+# newer season has been loaded AND corrected.
+_LAST_CORRECTED_SEASON = 2025
+
+
 @app.post("/admin/ingest-retrosheet")
 def start_ingest_retrosheet(year: int | None = Query(default=None)):
     """Ingest the committed Retrosheet season/stint CSVs (background thread).
-    `?year=YYYY` restricts to one season (dry run); omit for all years."""
+    `?year=YYYY` is required, and only a season not corrected yet: this overwrites
+    PA and the rates with Retrosheet's raw figures."""
+    if year is None or year <= _LAST_CORRECTED_SEASON:
+        raise HTTPException(status_code=409, detail=(
+            f"ingest-retrosheet needs ?year= after {_LAST_CORRECTED_SEASON}: earlier seasons hold "
+            "official figures (plate appearances above all) it would overwrite."))
     with _retro_lock:
         if _retro_state["running"]:
             return {"status": "already_running", **_retro_state}
@@ -12458,6 +12485,12 @@ _PLAYS_DERIVED_PIT_METRICS = {"scoreless_streak", "consecutive_pitcher_k"}
 # season" currency label (frozen at the plays store's end), unlike the
 # nightly-refreshed game-unit boards.
 _PLAYS_DERIVED_METRICS = _PLAYS_DERIVED_BAT_METRICS | _PLAYS_DERIVED_PIT_METRICS
+# Clears one player's rows before `_compute_player_leaderboard`'s are written again. Never the
+# plays-derived metrics: that function doesn't compute them, so deleting them would erase him
+# from those boards for good (it took every active player off all nine).
+_DELETE_GAMELOG_BOARDS_SQL = (
+    "DELETE FROM game_unit_leaderboard WHERE player_id = :pid AND metric NOT IN ("
+    + ", ".join(f"'{m}'" for m in sorted(_PLAYS_DERIVED_METRICS)) + ")")
 _LB_PITCHER_SPAN_EVENTS = ("K", "W", "SV")
 # One fixed length for EVERY phrasing of a streak/span/scoreless leaderboard, so
 # "longest scoreless streak" and "most consecutive scoreless innings" return the
@@ -19708,7 +19741,7 @@ def _backfill_leaderboard_core(confirm, limit, job_id=None):
         if confirm and pending:
             with connection.get_session() as db:
                 for pid_, rows_ in pending:
-                    db.execute(_sa_text("DELETE FROM game_unit_leaderboard WHERE player_id = :pid"),
+                    db.execute(_sa_text(_DELETE_GAMELOG_BOARDS_SQL),
                                {"pid": pid_})
                     for r in rows_:
                         db.execute(_sa_text(
@@ -20525,7 +20558,13 @@ def bulk_load_status():
 
 
 @app.post("/admin/lahman-load")
-def start_lahman_load():
+def start_lahman_load(confirm: str | None = Query(default=None)):
+    """The full Lahman load, once a year. It rewrites PA, strikeouts and rates on past seasons
+    without the hand corrections, so it runs only with ?confirm=overwrite-past-seasons — after a
+    dry run on a copy that shows what it would change."""
+    if confirm != "overwrite-past-seasons":
+        raise HTTPException(status_code=409, detail=(
+            "lahman-load overwrites corrected past seasons; it needs ?confirm=overwrite-past-seasons"))
     with _lahman_lock:
         if _lahman_state["running"]:
             return {"status": "already_running", **_lahman_state}
