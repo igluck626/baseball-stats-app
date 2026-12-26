@@ -5066,6 +5066,7 @@ def _lahman_batting_seasons_for_playerid(lahman_id: str) -> list[dict]:
                 "RBI": 0.0, "SB": 0.0, "CS": 0.0, "BB": 0, "SO": 0.0,
                 "IBB": 0.0, "HBP": 0.0, "SH": 0.0, "SF": 0.0, "GIDP": 0.0,
             })
+            lahman_load.note_blanks(agg, row)
             agg["G"]    += lahman_load._i(row["G"])
             agg["AB"]   += lahman_load._i(row["AB"])
             agg["R"]    += lahman_load._i(row["R"])
@@ -5122,7 +5123,7 @@ def _lahman_batting_seasons_for_playerid(lahman_id: str) -> list[dict]:
                         + 2 * int(agg["3B"]) + 3 * int(agg["HR"])),
             **derived,
         })
-    return [lahman_load.blank_unrecorded(x, "bat") for x in seasons]
+    return [lahman_load.blank_unrecorded(x, "bat", by_year[x["year"]]["_blank"]) for x in seasons]
 
 
 def _lahman_pitching_seasons_for_playerid(lahman_id: str) -> list[dict]:
@@ -5140,6 +5141,7 @@ def _lahman_pitching_seasons_for_playerid(lahman_id: str) -> list[dict]:
                 "IBB": 0.0, "WP": 0, "BFP": 0.0, "HBP": 0.0, "BK": 0, "GF": 0,
                 "SH": 0.0, "SF": 0.0, "GIDP": 0.0,
             })
+            lahman_load.note_blanks(agg, row)
             agg["W"]      += lahman_load._i(row["W"])
             agg["L"]      += lahman_load._i(row["L"])
             agg["G"]      += lahman_load._i(row["G"])
@@ -5209,7 +5211,7 @@ def _lahman_pitching_seasons_for_playerid(lahman_id: str) -> list[dict]:
             "BAOpp":   baopp,
             **derived,
         })
-    return [lahman_load.blank_unrecorded(x, "pit") for x in seasons]
+    return [lahman_load.blank_unrecorded(x, "pit", by_year[x["year"]]["_blank"]) for x in seasons]
 
 
 @app.post("/admin/update-player-bio/{player_id}")

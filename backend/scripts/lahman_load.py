@@ -120,14 +120,28 @@ _UNRECORDED = {
 }
 
 
-def blank_unrecorded(season: dict, role: str) -> dict:
+def note_blanks(agg: dict, row: dict) -> None:
+    """Remember which of a man's cells are blank in the file, before the sums turn them into 0."""
+    blank = agg.setdefault("_blank", set())
+    for col in ("RBI", "SB", "CS", "SO", "IBB", "HBP", "SH", "SF", "GIDP"):
+        if row.get(col) == "":
+            blank.add(col)
+
+
+def blank_unrecorded(season: dict, role: str, blank=frozenset()) -> dict:
     """The season row with a 0 in a never-recorded statistic (_UNRECORDED) made unknown. Rates are built
-    before this, with the blank as 0."""
+    before this, with the blank as 0. `blank` (note_blanks) adds the man's own blank cells before 1898, when a
+    league kept RBI (1882-84) or hit batsmen (1884-86) for some clubs only; from 1898 on Retrosheet's games
+    settle those, so the stored row, not this loader, says which zeros are real."""
     if season.get("league") in ("NL", "AL", "AA", "UA", "PL", "FL", "NA"):
         for col, spans in _UNRECORDED[role].items():
             if season.get(col) == 0 and any(lg in (None, season["league"]) and lo <= season["year"] <= hi
                                             for lg, lo, hi in spans):
                 season[col] = None
+        if season["year"] < 1898:
+            for col in blank:
+                if season.get(col) == 0:
+                    season[col] = None
     return season
 
 
@@ -545,6 +559,7 @@ def _read_batting_aggregated() -> dict[tuple[str, int], dict]:
                 "GIDP": 0.0,
             })
 
+            note_blanks(agg, row)
             # Sum counting stats
             agg["G"]    += _i(row["G"])
             agg["AB"]   += _i(row["AB"])
@@ -603,6 +618,7 @@ def _read_pitching_aggregated() -> dict[tuple[str, int], dict]:
                 "SH": 0.0, "SF": 0.0, "GIDP": 0.0,
             })
 
+            note_blanks(agg, row)
             agg["W"]      += _i(row["W"])
             agg["L"]      += _i(row["L"])
             agg["G"]      += _i(row["G"])
@@ -678,7 +694,7 @@ def _batting_season(year: int, agg: dict) -> dict:
                     + 2 * int(agg["3B"]) + 3 * int(agg["HR"])),
         **derived,
     }
-    return blank_unrecorded(season, "bat")
+    return blank_unrecorded(season, "bat", agg.get("_blank", ()))
 
 
 def _pitching_season(year: int, agg: dict) -> dict:
@@ -727,7 +743,7 @@ def _pitching_season(year: int, agg: dict) -> dict:
         "BAOpp":   baopp,
         **derived,
     }
-    return blank_unrecorded(season, "pit")
+    return blank_unrecorded(season, "pit", agg.get("_blank", ()))
 
 
 def _load_batting(

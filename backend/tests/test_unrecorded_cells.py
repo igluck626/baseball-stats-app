@@ -68,6 +68,12 @@ check("1954: every 0 is a 0", [new[k] for k in ("SB", "CS", "IBB", "SH", "SF", "
 check("a known value is never blanked", ll.blank_unrecorded({"year": 1884, "league": "NL", "SB": 3}, "bat")["SB"] == 3)
 check("Negro Leagues seasons are left as they are", ll.blank_unrecorded({"year": 1940, "league": "NN2", "SF": 0}, "bat")["SF"] == 0)
 
+agg = dict(agg, SB=3.0, HBP=0.0, RBI=0.0)
+ll.note_blanks(agg, {"RBI": "", "HBP": "0", "SB": "3"})
+old = ll._batting_season(1884, agg)
+check("1884, his club kept no RBI: blank → unknown, a written 0 stays 0", (old["RBI"], old["HBP"], old["SB"]) == (None, 0, 3), old)
+check("a blank from 1898 on is left to Retrosheet's games", ll._batting_season(1920, agg)["RBI"] == 0)
+
 print("reading unknown earned runs")
 D = datetime.date
 with connection.get_session() as db:

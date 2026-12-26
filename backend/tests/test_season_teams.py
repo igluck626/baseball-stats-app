@@ -98,6 +98,9 @@ check("...and with Lahman's also short, no breakdown at all",
 blank = [{c: None for c in L.STORE["bat"]} | {"_team": t, "_order": i} for i, t in enumerate(["A", "B"], 1)]
 check("club rows that record nothing compare nothing, so they don't qualify",
       not L.adds_up(blank, s, L.CHECK["bat"]))
+two = [{"_team": "A", "AB": 100, "BB": 9, "HBP": 1, "SF": None, "SH": 2}, {"_team": "B", "AB": 50, "BB": 4, "HBP": 0, "SF": None, "SH": 0}]
+check("Lahman's clubs get plate appearances when they add up to the season", [r["PA"] for r in L.with_club_pa({"PA": 166}, two)] == [112, 54])
+check("...and none when they do not", L.with_club_pa({"PA": 167}, two) is two)
 check("a single club is not a split", L.choose("bat", s, r[:1], lh[:1])[0] is None)
 
 print("official plate appearances on Retrosheet's club rows (Jeff Heath 1946, real rows)")

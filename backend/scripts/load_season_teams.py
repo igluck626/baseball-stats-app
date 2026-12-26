@@ -122,6 +122,15 @@ def with_official_pa(season, retro_rows, lahman_rows):
     return out
 
 
+def with_club_pa(season, lahman_rows):
+    """Lahman's club rows with plate appearances (a column Lahman lacks): AB + BB + HBP + SF + SH, only when the
+    clubs then add up exactly to the season's. Otherwise PA stays missing."""
+    pa = [sum(r.get(c) or 0 for c in ("AB", "BB", "HBP", "SF", "SH")) for r in lahman_rows]
+    if season.get("PA") is None or sum(pa) != season["PA"]:
+        return lahman_rows
+    return [dict(r, PA=n) for r, n in zip(lahman_rows, pa)]
+
+
 def choose(role, season, retro_rows, lahman_rows):
     """('retrosheet' | 'lahman' | None, the club rows) for one traded season."""
     if role == "bat":
@@ -132,7 +141,7 @@ def choose(role, season, retro_rows, lahman_rows):
     if role == "bat" and len(retro_rows) > 1 and adds_up(retro_rows, season, [c for c in CHECK[role] if c != "PA"]):
         return "retrosheet", retro_rows
     if len(lahman_rows) > 1 and adds_up(lahman_rows, season, CHECK[role]):
-        return "lahman", lahman_rows
+        return "lahman", with_club_pa(season, lahman_rows) if role == "bat" else lahman_rows
     return None, []
 
 
@@ -220,6 +229,8 @@ def build(cur):
             c[source or "none"] += 1
             if source not in ("retrosheet", "lahman") or key[1] > LAST_LOADED_SEASON:
                 continue
+            clubs = [{c: None if v == 0 and c in STORE[role] and season.get(c) is None else v for c, v in club.items()}
+                     for club in clubs]      # unknown for the season: a club's 0 is unknown too
             ok = verified(clubs, season, STORE[role])
             for i, club in enumerate(sorted(clubs, key=lambda r: (r["_order"] or 0, r["_team"])), 1):
                 rec = {"player_id": key[0], "year": key[1], "stint_order": i, "team": club["_team"],
