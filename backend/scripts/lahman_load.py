@@ -36,6 +36,7 @@ sys.path.insert(0, _BACKEND_DIR)
 
 from database import connection, crud                                     # noqa: E402
 from chadwick_catchup import _reg_dob, norm_name                          # noqa: E402
+import own_ids                                                            # noqa: E402
 from database.models import (                                              # noqa: E402
     PitcherSeason, PlayerFielding, PlayerSeason, TeamSeason,
 )
@@ -411,7 +412,7 @@ def _load_chadwick_bridge() -> dict[str, int]:
             raise SystemExit(f"judgment {j['playerID']} -> {j['mlbam']} contradicts the judged bridge ({have})")
         bridge[j["playerID"]] = j["mlbam"]
     log.info("chadwick bridge: %d held ids judged by hand", len(judgments))
-    return bridge
+    return own_ids.add_to(bridge, "playerID")
 
 
 # ---------------------------------------------------------------------------

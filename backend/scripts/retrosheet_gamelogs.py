@@ -32,6 +32,7 @@ sys.path.insert(0, _BACKEND_DIR)
 
 from database import connection, crud                                      # noqa: E402
 from database.models import BattingGameLog, PitchingGameLog                # noqa: E402
+import own_ids                                                             # noqa: E402
 
 _BRIDGE = os.path.join(_BACKEND_DIR, "data", "retrosheet", "chadwick_retro_bridge.csv")
 _BASE = "https://raw.githubusercontent.com/chadwickbureau/retrosplits/master/daybyday"
@@ -160,7 +161,7 @@ def _load_bridge() -> dict:
                     bridge[r["key_retro"]] = int(r["key_mlbam"])
                 except (TypeError, ValueError):
                     continue
-    return bridge
+    return own_ids.add_to(bridge, "retroID")
 
 
 def _download_csv(url: str, retries: int = 5) -> Optional[str]:

@@ -15,6 +15,11 @@
    "playerID": "fabelju01",
    "mlbam": 819598,
    "why": "Julián Fabelo b. 1890-03-19 in both Lahman and Chadwick; Lahman's retroID fabri101 is shifted (it is Isidro Fabré's)."
+  },
+  {
+   "playerID": "spenc01",
+   "mlbam": 122576,
+   "why": "Spencer, one game 1872-06-03, no first name or birth date in any source; the full Chadwick register gives key_mlbam 122576 to bbref spenc01 = retro spenu101, as Lahman does. Our slim register copy lacks the row."
   }
- ]
+]
 }

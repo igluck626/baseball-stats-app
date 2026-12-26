@@ -43,6 +43,8 @@ import sys
 import urllib.request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(_HERE, "..", "api"))
+import own_ids  # noqa: E402
 _RETRO_DIR = os.path.join(_HERE, "..", "data", "retrosheet")
 _URL = "https://raw.githubusercontent.com/chadwickbureau/retrosplits/master/daybyday/playing-{year}.csv"
 _SOURCE_RANK = {"evt": 0, "box": 1, "ded": 2}
@@ -78,7 +80,8 @@ def _playing_file(cache: str, year: int) -> str:
 
 def _bridge() -> dict:
     with open(os.path.join(_RETRO_DIR, "chadwick_retro_bridge.csv"), encoding="utf-8-sig") as f:
-        return {r["key_retro"]: int(r["key_mlbam"]) for r in csv.DictReader(f) if r["key_retro"] and r["key_mlbam"]}
+        m = {r["key_retro"]: int(r["key_mlbam"]) for r in csv.DictReader(f) if r["key_retro"] and r["key_mlbam"]}
+    return own_ids.add_to(m, "retroID")
 
 
 def aggregate_year(path: str, year: int, bridge: dict, g_rule: str = "appearances"):

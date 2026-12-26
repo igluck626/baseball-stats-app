@@ -1,0 +1,33 @@
+{
+ "_about": "Our own id numbers for AL/NL-era players no source gives an MLB id (Chadwick's key_mlbam is blank). 9,000,001 and up is far above any MLB id. NEVER renumber or reuse a number. If Chadwick later publishes a real MLB id for one of them, the loaders stop and say so.",
+ "players": [
+  {"player_id": 9000001, "playerID": "donnejo01", "bbrefID": "donnejo01", "retroID": "donnj102", "name": "John Donnelly", "years": "1873-1874"},
+  {"player_id": 9000002, "playerID": "mckenfr01", "bbrefID": "mckenfr01", "retroID": "mckee102", "name": "Frank McKenna", "years": "1874"},
+  {"player_id": 9000003, "playerID": "morgapi01", "bbrefID": "morgapi01", "retroID": "morgp101", "name": "Pidgey Morgan", "years": "1875-1878"},
+  {"player_id": 9000004, "playerID": "quinnpa01", "bbrefID": "quinnpa01", "retroID": "quinp102", "name": "John Quinn", "years": "1875"},
+  {"player_id": 9000005, "playerID": "gilgahu01", "bbrefID": "gilgahu01", "retroID": "gilgh101", "name": "Hugh Gilgan", "years": "1875"},
+  {"player_id": 9000006, "playerID": "mckenpa01", "bbrefID": "mckenpa01", "retroID": "mckep101", "name": "Patrick McKenna", "years": "1877"},
+  {"player_id": 9000007, "playerID": "quinnjo01", "bbrefID": "quinnjo01", "retroID": "quinp101", "name": "Joseph Quinn", "years": "1881"},
+  {"player_id": 9000008, "playerID": "jonesda06", "bbrefID": "jonesda06", "retroID": "joned108", "name": "David Jones", "years": "1882"},
+  {"player_id": 9000009, "playerID": "childsa01", "bbrefID": "childsa01", "retroID": "chilu101", "name": "Sam Childs", "years": "1883"},
+  {"player_id": 9000010, "playerID": "winklge01", "bbrefID": "winklge01", "retroID": "winkg102", "name": "George Winkleman", "years": "1883"},
+  {"player_id": 9000011, "playerID": "ryanjo03", "bbrefID": "ryanjo03", "retroID": "sheed101", "name": "Dan Sheahan", "years": "1884"},
+  {"player_id": 9000012, "playerID": "shafff01", "bbrefID": "shafffr01", "retroID": "shaff101", "name": "Frank Shaffer", "years": "1884"},
+  {"player_id": 9000013, "playerID": "lehanja01", "bbrefID": "lehanja01", "retroID": "lehaj101", "name": "James Lehan", "years": "1884"},
+  {"player_id": 9000014, "playerID": "tinneth01", "bbrefID": "tinneth01", "retroID": "tinnt101", "name": "Thomas Tinney", "years": "1884"},
+  {"player_id": 9000015, "playerID": "sulliwi01", "bbrefID": "sulliwi01", "retroID": "sullw101", "name": "William Sullivan", "years": "1884"},
+  {"player_id": 9000016, "playerID": "gormato04", "bbrefID": "gormato04", "retroID": "grayr101", "name": "Thomas Gorman", "years": "1884"},
+  {"player_id": 9000017, "playerID": "hoganed02", "bbrefID": "hoganed02", "retroID": "hogam102", "name": "Mortimer Hogan", "years": "1884-1888"},
+  {"player_id": 9000018, "playerID": "mccaf01", "bbrefID": "mccaf01", "retroID": "mccau101", "name": "Bill McCaffrey", "years": "1885"},
+  {"player_id": 9000019, "playerID": "driscde02", "bbrefID": "driscde02", "retroID": "drisd102", "name": "Dennis Driscoll", "years": "1885"},
+  {"player_id": 9000020, "playerID": "zeihehe01", "bbrefID": "zeihehe01", "retroID": "zeihh101", "name": "Henry Zeiher", "years": "1886"},
+  {"player_id": 9000021, "playerID": "obrieda01", "bbrefID": "o'brida01", "retroID": "obrid103", "name": "Darby O'Brien", "years": "1887-1892"},
+  {"player_id": 9000022, "playerID": "crossjo01", "bbrefID": "crossjo01", "retroID": "crosj102", "name": "Joe Cross", "years": "1888"},
+  {"player_id": 9000023, "playerID": "carfred01", "bbrefID": "carfred01", "retroID": "caffu101", "name": "Ed Carfrey", "years": "1890"},
+  {"player_id": 9000024, "playerID": "yinglch01", "bbrefID": "yinglch01", "retroID": "yingc101", "name": "Charles Yingling", "years": "1894"},
+  {"player_id": 9000025, "playerID": "tayloja02", "bbrefID": "tayloja02", "retroID": "taylj101", "name": "Jack Taylor", "years": "1898-1907"},
+  {"player_id": 9000026, "playerID": "stantha01", "bbrefID": "stantha01", "retroID": "stanh101", "name": "Henry Stein", "years": "1900"},
+  {"player_id": 9000027, "playerID": "snydech03", "bbrefID": "snydech03", "retroID": "snydc103", "name": "Chubby Snyder", "years": "1914"},
+  {"player_id": 9000028, "playerID": "glaseno01", "bbrefID": "glaseno01", "retroID": "glasn101", "name": "Norman Glaser", "years": "1920"}
+ ]
+}

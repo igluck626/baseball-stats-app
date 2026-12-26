@@ -58,6 +58,7 @@ _PS_PITCH_COLUMNS = [c.key for c in _PitcherSeason.__table__.columns if c.key !=
 # Leagues whose seasons carry no OPS+ / ERA+ (no game scores for a park
 # factor), so a career total skips them instead of turning unknown.
 from postseason_stats import NEGRO_CIRCUITS as _NO_PLUS_LEAGUES
+import own_ids
 import war_source
 from database.models import WarSeason as _WarSeason
 
@@ -222,6 +223,7 @@ def _load_chadwick_mlbam_to_bbref() -> dict[int, str]:
     except FileNotFoundError:
         log.warning("Chadwick bridge CSV not found at %s — bbref_id "
                     "lookups will return None", _CHADWICK_CSV)
+    bridge.update({p["player_id"]: p["bbrefID"] for p in own_ids.players()})
     _chadwick_mlbam_to_bbref = bridge
     return bridge
 
@@ -248,6 +250,7 @@ def _load_chadwick_mlbam_to_retro() -> dict[int, str]:
     except FileNotFoundError:
         log.warning("Chadwick retro bridge CSV not found at %s — retro_id "
                     "population will be a no-op", _CHADWICK_RETRO_CSV)
+    bridge.update({p["player_id"]: p["retroID"] for p in own_ids.players()})
     _chadwick_mlbam_to_retro = bridge
     return bridge
 
