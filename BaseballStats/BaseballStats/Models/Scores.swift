@@ -68,6 +68,11 @@ struct Game: Codable, Identifiable, Hashable {
     /// today's game" bump checks it. See `SeasonType`.
     var isRegularSeason: Bool { SeasonType.isRegular(seasonType, postseason: nil) }
 
+    /// A side's code as the app writes it — "NYY", "SF", "ATH".
+    func shortCode(_ team: TeamInfo) -> String {
+        currentClubCode(team.abbreviation ?? String(team.name.prefix(3)).uppercased(), season: seasonYear)
+    }
+
     /// The SEASON this game belongs to, from its own date.
     ///
     /// Every source-routing question below is a question about the season, and

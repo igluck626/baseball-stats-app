@@ -974,7 +974,7 @@ private struct TeamHeroCard: View {
             // reads as a rule rather than a mark.
             HStack(spacing: 4) {
                 TeamColorSwatch(team: team, height: 13)
-                Text(team.abbreviation ?? String(team.name.prefix(3)).uppercased())
+                Text(liveGame?.shortCode(team) ?? team.abbreviation ?? "")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
@@ -1041,7 +1041,7 @@ private struct TeamHeroCard: View {
     private var lastGameRow: some View {
         if let last = lastGame {
             let didWin = HomeGameUtils.favoriteWon(game: last, favoriteBDLId: entry.bdlTeamId)
-            HStack(spacing: 10) {
+            Button { onTapStripGame(last) } label: { HStack(spacing: 10) {
                 resultBadge(text: didWin ? "W" : "L", color: didWin ? .green : .red)
                 Text(HomeGameUtils.lastGameLine(game: last, favoriteBDLId: entry.bdlTeamId))
                     .font(.subheadline.weight(.semibold))
@@ -1057,7 +1057,13 @@ private struct TeamHeroCard: View {
                     // stays whole and the matchup line — which has real word
                     // breaks — wraps instead, which is legible.
                     .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.tertiary)
             }
+            .contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the box score")
         } else {
             Text("No recent games")
                 .font(.subheadline)
@@ -1220,7 +1226,7 @@ private struct CompactGameStripCard: View {
                 Text(isHomeGame ? "vs" : "@")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(opponent.team.abbreviation ?? String(opponent.team.name.prefix(3)).uppercased())
+                Text(game.shortCode(opponent.team))
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -1370,7 +1376,7 @@ enum HomeGameUtils {
 
     static func opponentAbbr(game: Game, favoriteBDLId: Int) -> String {
         let opp = (game.bdlHomeTeamId == favoriteBDLId) ? game.teams.away : game.teams.home
-        return opp.team.abbreviation ?? String(opp.team.name.prefix(3)).uppercased()
+        return game.shortCode(opp.team)
     }
 
     static func lastGameLine(game: Game, favoriteBDLId: Int) -> String {

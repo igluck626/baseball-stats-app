@@ -182,6 +182,11 @@ struct PlayerPostseasonTests {
                                                                playerAppeared: false, teamEliminated: nil,
                                                                leagueComplete: true))
         #expect(showsPostseasonCareerBox(over, side: over.batting, today: "2026-11-15", phase: season2026) != nil)
+        #expect(!postseasonLeadsOverview(over), "once it is over the season card leads")
+        let during = PlayerPostseason(playerId: r.playerId, retroLast: r.retroLast, batting: r.batting, pitching: nil,
+                                      current: PostseasonCurrent(season: 2026, leagueInProgress: true,
+                                                                 playerAppeared: true, teamEliminated: nil))
+        #expect(postseasonLeadsOverview(during) && !postseasonLeadsOverview(nil))
     }
 
     @Test func notBeforeThePostseasonStarts() throws {

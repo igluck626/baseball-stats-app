@@ -2085,7 +2085,7 @@ private func opponentLabel(_ game: GameLog) -> some View {
         } else if game.home_away == "A" {
             Text("@").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
         }
-        Text(opponentShortCode(game.opponent))
+        Text(currentClubCode(opponentShortCode(game.opponent), season: game.game_date.flatMap { Int($0.prefix(4)) }))
             .lineLimit(1)
     }
 }
@@ -2119,7 +2119,7 @@ private let mlbTeamShortCode: [String: String] = [
     "Baltimore Orioles":      "BAL",
     "Boston Red Sox":         "BOS",
     "Chicago Cubs":           "CHC",
-    "Chicago White Sox":      "CWS",
+    "Chicago White Sox":      "CHW",
     "Cincinnati Reds":        "CIN",
     "Cleveland Guardians":    "CLE",
     "Colorado Rockies":       "COL",

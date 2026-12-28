@@ -151,7 +151,7 @@ struct PostseasonGameLogsTests {
             try #require(try logs("hendrickson-2026").pitching),
             records: PostseasonGameRows.records(rec.pitching?.seasons.first { $0.season == 2026 }))
         let wc = try #require(series.first)
-        #expect(wc.label == "WC vs CWS · Trails 0-1" && wc.record?.won == nil)
+        #expect(wc.label == "WC vs CHW · Trails 0-1" && wc.record?.won == nil)
     }
 
     @Test func recentPostseasonGamesAreTheLatestFiveNewestFirst() throws {

@@ -172,6 +172,8 @@ struct PlayerProfileScreen: View {
     /// whichever side (batting/pitching) is being viewed.
     @State private var showingPlayerCompare: Bool = false
 
+    /// The header's name is above the top edge, so the bar shows it.
+    @State private var nameScrolledAway = false
     /// Tracks light vs. dark so the header's team-color backdrop can
     /// nudge its opacity up in dark mode (the tint reads weaker
     /// against the system dark background otherwise).
@@ -303,6 +305,17 @@ struct PlayerProfileScreen: View {
                 // header is no longer a cinematic photo, so the system
                 // back chevron renders against the standard nav surface.
                 .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+                .toolbar {
+                    // Whose page this is, once the header has scrolled away.
+                    ToolbarItem(placement: .principal) {
+                        Text(player.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .opacity(nameScrolledAway ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.2), value: nameScrolledAway)
+                            .accessibilityHidden(!nameScrolledAway)
+                    }
+                }
                 .task { await viewModel.loadData() }
                 // Cancel the live-stats poll loop when the profile
                 // goes off-screen (back-button, switch tab, etc.) so
@@ -479,6 +492,11 @@ struct PlayerProfileScreen: View {
                     .font(.title2.weight(.bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    // This one line's own position, not a scroll-position
+                    // modifier (those shift the glass cards' edges).
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).maxY < 0 } action: {
+                        nameScrolledAway = $0
+                    }
 
                 if let subtitle = headerSubtitle {
                     let line = Text(subtitle)
@@ -809,9 +827,10 @@ struct PlayerProfileScreen: View {
 
     /// In the Overview postseason window (first postseason game until a month
     /// before the next Opening Day) for a player with postseason history
-    /// (`showsPostseasonCareerBox`), the postseason leads: "<season>
-    /// Postseason" once he has appeared (`showsPostseasonOverviewLine`), then
-    /// "Postseason Career", then the season. Otherwise the regular order.
+    /// (`showsPostseasonCareerBox`): "<season> Postseason" once he has appeared
+    /// (`showsPostseasonOverviewLine`), then "Postseason Career". They lead
+    /// while the postseason is being played; once it is over they stay up,
+    /// below the season (`postseasonLeadsOverview`).
     @ViewBuilder
     private var battingOverview: some View {
         VStack(spacing: 20) {
@@ -822,13 +841,15 @@ struct PlayerProfileScreen: View {
             )
             if let career = showsPostseasonCareerBox(viewModel.postseason, side: viewModel.postseason?.batting,
                                                      today: Self.overviewToday, phase: viewModel.seasonPhase) {
+                let seasonFirst = !postseasonLeadsOverview(viewModel.postseason)
+                if seasonFirst { battingCurrentSeasonCard }
                 if let line = showsPostseasonOverviewLine(viewModel.postseason, side: viewModel.postseason?.batting,
                                                           today: Self.overviewToday, phase: viewModel.seasonPhase) {
                     battingPostseasonCard(line)
                 }
                 battingPostseasonCareerCard(career)
                 heat
-                battingCurrentSeasonCard
+                if !seasonFirst { battingCurrentSeasonCard }
             } else {
                 heat
                 battingCurrentSeasonCard
@@ -869,13 +890,15 @@ struct PlayerProfileScreen: View {
             )
             if let career = showsPostseasonCareerBox(viewModel.postseason, side: viewModel.postseason?.pitching,
                                                      today: Self.overviewToday, phase: viewModel.seasonPhase) {
+                let seasonFirst = !postseasonLeadsOverview(viewModel.postseason)
+                if seasonFirst { pitchingCurrentSeasonCard }
                 if let line = showsPostseasonOverviewLine(viewModel.postseason, side: viewModel.postseason?.pitching,
                                                           today: Self.overviewToday, phase: viewModel.seasonPhase) {
                     pitchingPostseasonCard(line)
                 }
                 pitchingPostseasonCareerCard(career)
                 heat
-                pitchingCurrentSeasonCard
+                if !seasonFirst { pitchingCurrentSeasonCard }
             } else {
                 heat
                 pitchingCurrentSeasonCard
@@ -2062,7 +2085,7 @@ private enum BattingCareerColumn {
 private let lahmanToDisplay: [String: String] = [
     // Lahman team_id codes
     "LAN": "LAD", "NYA": "NYY", "NYN": "NYM", "SLN": "STL",
-    "CHN": "CHC", "CHA": "CWS", "KCA": "KC",  "SDN": "SD",
+    "CHN": "CHC", "CHA": "CHW", "CWS": "CHW", "KCA": "KC",  "SDN": "SD",
     "SFN": "SF",  "TBA": "TB",  "MIA": "MIA", "FLO": "FLA",
     "MON": "MON", "WAS": "WSH", "ANA": "LAA", "CAL": "CAL",
     "ML4": "MIL", "MIL": "MIL", "HOU": "HOU", "ATL": "ATL",
@@ -2078,7 +2101,7 @@ private let lahmanToDisplay: [String: String] = [
     "New York Yankees":     "NYY",
     "New York Mets":        "NYM",
     "Chicago Cubs":         "CHC",
-    "Chicago White Sox":    "CWS",
+    "Chicago White Sox":    "CHW",
     "San Francisco Giants": "SF",
     "San Diego Padres":     "SD",
     "Tampa Bay Rays":       "TB",
@@ -2166,7 +2189,7 @@ private func displayTeamCode(_ raw: String?, league: String? = nil) -> String {
     case ("Los Angeles", "NL"): return "LAD"
     case ("New York",    "AL"): return "NYY"
     case ("New York",    "NL"): return "NYM"
-    case ("Chicago",     "AL"): return "CWS"
+    case ("Chicago",     "AL"): return "CHW"
     case ("Chicago",     "NL"): return "CHC"
     default: break
     }

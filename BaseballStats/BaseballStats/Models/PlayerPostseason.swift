@@ -391,6 +391,13 @@ func showsPostseasonCareerBox<T>(_ postseason: PlayerPostseason?, side: Postseas
     return side
 }
 
+/// Whether the postseason cards go ABOVE the season card: only while the
+/// league's postseason is still being played. From the last out of the World
+/// Series the season leads again and the postseason cards stay up below it.
+func postseasonLeadsOverview(_ postseason: PlayerPostseason?) -> Bool {
+    postseason?.current.leagueInProgress == true
+}
+
 // MARK: - Into the career tables' row types
 
 extension PostseasonSeasonLine where Totals == PostseasonBattingTotals {

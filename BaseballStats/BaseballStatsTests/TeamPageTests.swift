@@ -141,6 +141,41 @@ struct TeamScheduleTests {
         #expect(listed.seasonYear == thisYear && !listed.gamesByMonth.isEmpty)
     }
 
+    /// The postseason is its own last section, and never counts in the record.
+    @Test func thePostseasonIsTheSchedulesLastSection() async throws {
+        let col = try schedule("team-schedule-col-2026.json")
+        func load(_ extra: [BDLGame]) async -> ScheduleViewModel {
+            let vm = ScheduleViewModel(schedule: FakeSchedule([
+                TeamScheduleResponse(teamId: 9, season: 2026, abbreviation: "COL", games: col.games + extra,
+                                     seasonResult: col.seasonResult, nextSeasonFirstGame: nil)]))
+            await vm.load(bdlTeamId: 9)
+            return vm
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func team(_ id: Int, _ abbr: String) -> String {
+            #"{"id": \#(id), "abbreviation": "\#(abbr)", "display_name": "\#(abbr)", "name": "\#(abbr)", "location": "x"}"#
+        }
+        let json = #"{"id": 990001, "season": 2026, "postseason": true, "season_type": "postseason", "status": "STATUS_FINAL","#
+            + #" "date": "2026-10-03T20:00:00.000Z", "home_team": \#(team(9, "COL")), "away_team": \#(team(14, "LAD")),"#
+            + #" "home_team_data": {"hits": 1, "runs": 5, "errors": 0}, "away_team_data": {"hits": 1, "runs": 2, "errors": 0}}"#
+        let game = try decoder.decode(BDLGame.self, from: Data(json.utf8))
+
+        let plain = await load([]), with = await load([game])
+        #expect(!plain.gamesByMonth.contains { $0.month == "Postseason" })
+        #expect(with.gamesByMonth.last?.month == "Postseason" && with.gamesByMonth.last?.games.count == 1)
+        #expect(with.recordAfter == plain.recordAfter, "a postseason win is not in the season record")
+    }
+
+    @Test func oneCodePerClub() {
+        for (codes, shown) in [(["SFN", "SFG", "SF"], "SF"), (["SDN", "SDP", "SD"], "SD"), (["TBA", "TBR", "TB"], "TB"),
+                               (["KCA", "KCR", "KC"], "KC"), (["WAS", "WSN", "WSH"], "WSH"), (["CHA", "CWS", "CHW"], "CHW")] {
+            for code in codes { #expect(teamAbbreviation(for: code) == shown, "\(code)") }
+            #expect(TeamHistorySheet.displayCode(codes[0]) == shown)
+        }
+        #expect(currentClubCode("OAK", season: 2026) == "ATH" && currentClubCode("OAK", season: 2024) == "OAK")
+    }
+
     @Test func theSeasonResultReadsAsALine() {
         func line(_ state: SeasonResult.State, _ round: String? = nil, _ w: Int? = nil, _ l: Int? = nil,
                   _ opp: String? = nil) -> String {

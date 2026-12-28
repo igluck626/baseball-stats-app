@@ -4,9 +4,8 @@
 //
 //  Drives the team page's Schedule sheet. Fetches the team's season from
 //  our server (`/teams/{id}/schedule`, which pages through balldontlie
-//  once for every user), keeps the regular season, then groups the result
-//  by month so the sheet can render the list with one sticky header per
-//  month.
+//  once for every user), then groups the regular season by month, one sticky
+//  header each, with the postseason as the last section.
 //
 
 import Combine
@@ -40,13 +39,13 @@ final class ScheduleViewModel: ObservableObject {
         error = nil
         let year = Calendar.current.component(.year, from: Date())
         do {
-            // Regular season only, as `getTeamSeasonGames` filtered it: the
-            // record walk below depends on it (see `walkRecord`).
-            var bdlGames = try await regularSeason(bdlTeamId, year)
+            // Regular season and postseason, never spring training. The two
+            // are split below: the record walk depends on it (`walkRecord`).
+            var bdlGames = try await listed(bdlTeamId, year)
             var shown = year
             // From Jan 1 until the new schedule is listed the sheet was empty.
             if bdlGames.isEmpty {
-                let last = try await regularSeason(bdlTeamId, year - 1)
+                let last = try await listed(bdlTeamId, year - 1)
                 if !last.isEmpty { bdlGames = last; shown = year - 1 }
             }
             self.seasonYear = shown
@@ -56,8 +55,11 @@ final class ScheduleViewModel: ObservableObject {
                     ($0.startDate ?? .distantFuture)
                         < ($1.startDate ?? .distantFuture)
                 }
-            self.gamesByMonth = Self.group(games: games)
-            self.recordAfter = Self.walkRecord(games: games, bdlTeamId: bdlTeamId)
+            let regular = games.filter(\.isRegularSeason)
+            let postseason = games.filter { !$0.isRegularSeason }
+            self.gamesByMonth = Self.group(games: regular)
+                + (postseason.isEmpty ? [] : [("Postseason", postseason)])
+            self.recordAfter = Self.walkRecord(games: regular, bdlTeamId: bdlTeamId)
             self.didLoad = true
         } catch {
             self.error = error.localizedDescription
@@ -66,16 +68,16 @@ final class ScheduleViewModel: ObservableObject {
         isLoading = false
     }
 
-    private func regularSeason(_ bdlTeamId: Int, _ season: Int) async throws -> [BDLGame] {
+    private func listed(_ bdlTeamId: Int, _ season: Int) async throws -> [BDLGame] {
         try await schedule.getTeamSchedule(bdlTeamId: bdlTeamId, season: season, fresh: false).games
-            .filter { $0.isRegularSeason && !$0.hasPlaceholderTeam }
+            .filter { ($0.isRegularSeason || $0.postseason == true) && !$0.hasPlaceholderTeam }
     }
 
     /// Bucket games by their `(year, month)` in the user's local
     /// calendar and return ordered (month-name, [Game]) pairs.
     /// Year+month composite key — covers the (unlikely but
-    /// theoretical) case of a postseason wrap straddling the new
-    /// year, even though `load` keeps the regular season only.
+    /// theoretical) case of a season straddling the new year. The
+    /// postseason is `load`'s own last section, never bucketed here.
     /// Running "W-L after this game" for every completed game, in date order.
     ///
     /// TWO THINGS HERE ARE LOAD-BEARING AND BOTH LOOK OPTIONAL.

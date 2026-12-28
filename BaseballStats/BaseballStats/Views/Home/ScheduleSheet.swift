@@ -91,7 +91,7 @@ struct ScheduleSheet: View {
             ContentUnavailableView {
                 Label("No games scheduled", systemImage: "calendar")
             } description: {
-                Text("No regular-season games on the schedule yet.")
+                Text("No games on the schedule yet.")
             }
         } else {
             scheduleList
@@ -268,12 +268,13 @@ private struct ScheduleRow: View {
     /// that one names the club whose schedule this is, which the title
     /// ("2026 Schedule") does not.
     private var opponentColumn: some View {
-        HStack(spacing: 8) {
-            Text(opponent.team.abbreviation
-                 ?? String(opponent.team.name.prefix(3)).uppercased())
+        VStack(alignment: .leading, spacing: 2) {
+            Text(game.shortCode(opponent.team))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+            // "NLDS · Game 2 · LAD leads 2-0"; nothing in the regular season.
+            SeriesLine(game: game)
         }
     }
 

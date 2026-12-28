@@ -198,13 +198,13 @@ struct TeamHistorySheet: View {
     /// Lahman team_id → modern Baseball Reference / display code.
     /// Covers every modern franchise plus the common relocation
     /// codes Lahman uses for the same franchise across its history
-    /// (FLO → MIA, MON → WSN, ANA → LAA, etc.). Codes already in
+    /// (FLO → MIA, MON → WSH, ANA → LAA, etc.). Codes already in
     /// modern form pass through via the `displayCode(_:)` fallback.
     static let lahmanToDisplay: [String: String] = [
         "NYA": "NYY", "NYN": "NYM", "LAN": "LAD", "SLN": "STL",
         "SFN": "SF",  "SDN": "SD",  "KCA": "KC",  "TBA": "TB",
-        "CHA": "CWS", "CHN": "CHC", "ANA": "LAA", "LAA": "LAA",
-        "FLO": "MIA", "MIA": "MIA", "MON": "WSN", "WAS": "WSN",
+        "CHA": "CHW", "CHN": "CHC", "ANA": "LAA", "LAA": "LAA",
+        "FLO": "MIA", "MIA": "MIA", "MON": "WSH", "WAS": "WSH",
         "HOU": "HOU", "ATL": "ATL", "PHI": "PHI", "BOS": "BOS",
         "MIN": "MIN", "CLE": "CLE", "DET": "DET", "OAK": "OAK",
         "SEA": "SEA", "TEX": "TEX", "BAL": "BAL", "TOR": "TOR",

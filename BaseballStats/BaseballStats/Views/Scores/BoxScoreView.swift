@@ -1126,10 +1126,8 @@ struct BoxScoreView: View {
     }
 
     private var navigationTitle: String {
-        let away = vm.game.teams.away.team.abbreviation
-            ?? String(vm.game.teams.away.team.name.prefix(3)).uppercased()
-        let home = vm.game.teams.home.team.abbreviation
-            ?? String(vm.game.teams.home.team.name.prefix(3)).uppercased()
+        let away = vm.game.shortCode(vm.game.teams.away.team)
+        let home = vm.game.shortCode(vm.game.teams.home.team)
         return "\(away) @ \(home)"
     }
 
@@ -1325,7 +1323,7 @@ struct BoxScoreView: View {
                     if let code = lahmanCode(for: side.team, bdlTeamId: bdlTeamId) {
                         TeamColorSwatch(code: code, height: 16)
                     }
-                    Text(side.team.abbreviation ?? String(side.team.name.prefix(3)).uppercased())
+                    Text(vm.game.shortCode(side.team))
                         .font(.subheadline.weight(.bold))
                 }
             }
@@ -1416,7 +1414,7 @@ struct BoxScoreView: View {
                                  totals: ["R", "H", "E"], bold: true, secondary: true, cols: cols)
                     Divider()
                     linescoreRow(
-                        label: vm.game.teams.away.team.abbreviation ?? "AWAY",
+                        label: vm.game.shortCode(vm.game.teams.away.team),
                         cells: (1...inningCount).map { i in
                             cellValue(innings.first(where: { $0.num == i })?.away?.runs)
                         },
@@ -1428,7 +1426,7 @@ struct BoxScoreView: View {
                         bold: false, secondary: false, cols: cols
                     )
                     linescoreRow(
-                        label: vm.game.teams.home.team.abbreviation ?? "HOME",
+                        label: vm.game.shortCode(vm.game.teams.home.team),
                         cells: (1...inningCount).map { i in
                             cellValue(innings.first(where: { $0.num == i })?.home?.runs)
                         },
@@ -2342,7 +2340,7 @@ struct BoxScoreView: View {
     /// Team abbreviation with a name-prefix fallback so the plays
     /// score line ("NYY 2, TOR 0") never reads "nil".
     private func teamAbbr(_ info: TeamInfo) -> String {
-        info.abbreviation ?? String(info.name.prefix(3)).uppercased()
+        vm.game.shortCode(info)
     }
 
     private func shortName(_ full: String) -> String {

@@ -1166,7 +1166,7 @@ private struct GameCard: View {
             // next thing in the row. 18pt matches the .subheadline line it leads.
             TeamColorSwatch(code: bdlTeamId.flatMap { bdlToLahmanTeamId[$0] })
 
-            Text(side.team.abbreviation ?? abbreviate(side.team.name))
+            Text(game.shortCode(side.team))
                 .font(.subheadline.weight(winner ? .bold : .semibold))
                 .foregroundStyle(loserDimmed(winner) ? .secondary : .primary)
                 .lineLimit(1)
@@ -1281,12 +1281,6 @@ private struct GameCard: View {
             return game.status.detailedState == "Delayed" ? .orange : .primary
         case .other:     return .secondary
         }
-    }
-
-    /// First three letters of the team name — fallback for the rare
-    /// schedule row that doesn't ship `abbreviation`.
-    private func abbreviate(_ name: String) -> String {
-        String(name.prefix(3)).uppercased()
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -1643,7 +1637,7 @@ private struct FinalGameCard: View {
             // next thing in the row. 18pt matches the .subheadline line it leads.
             TeamColorSwatch(code: bdlTeamId.flatMap { bdlToLahmanTeamId[$0] })
 
-            Text(side.team.abbreviation ?? String(side.team.name.prefix(3)).uppercased())
+            Text(game.shortCode(side.team))
                 .font(.subheadline.weight(isWinner ? .bold : .semibold))
                 .foregroundStyle(dimmed ? .secondary : .primary)
                 .lineLimit(1)
@@ -1736,8 +1730,7 @@ private struct FinalGameCard: View {
     /// one the collapsed row shows. Bare abbreviation when there is none (the
     /// records call failed, or a postseason game).
     private func linescoreLabel(for side: GameTeam, isHome: Bool) -> String {
-        let abbr = side.team.abbreviation
-            ?? String(side.team.name.prefix(3)).uppercased()
+        let abbr = game.shortCode(side.team)
         if let text = recordText(isHome: isHome, side: side) {
             return "\(abbr) \(text)"
         }
@@ -2161,7 +2154,7 @@ private struct LiveGameCard: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(side.team.abbreviation ?? String(side.team.name.prefix(3)).uppercased())
+                    Text(game.shortCode(side.team))
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     // Entering the game: it is still being played.
