@@ -122,6 +122,44 @@ for job, run in (
     # 16: no season last year, so the line can only be this year's.
     check(f"{job}: last year's line isn't saved as this year's; the other two are", wrote == {14, 16}, wrote)
     _clear()
+
+# The same for batting: a pitcher who batted once last year got that at-bat again.
+from database.models import BattingGameLog  # noqa: E402
+BATTERS = [21, 22, 23]
+with connection.get_session() as db:
+    db.add_all([Player(player_id=i, name=f"Batter {i}", bdl_id=900 + i) for i in BATTERS])
+    db.commit()
+    db.add_all([PlayerSeason(player_id=i, year=Y - 1, team="NYA", G=30, PA=1, AB=1, R=0, H=0, HR=0, RBI=0, BB=0, SO=1)
+                for i in (21, 22)])
+    # 21 only pitched this year (a line with no plate appearance); 22 batted this year too
+    db.add_all([BattingGameLog(player_id=21, game_id=1, season=Y, game_date=f"{Y}-04-01", PA=0, AB=0, BB=0),
+                BattingGameLog(player_id=22, game_id=1, season=Y, game_date=f"{Y}-04-01", PA=1, AB=1, BB=0)])
+    db.commit()
+_bat = {"batting_gp": 1, "batting_ab": 1, "batting_r": 0, "batting_h": 0, "batting_hr": 0, "batting_rbi": 0,
+        "batting_bb": 0, "batting_so": 1}
+ds._fetch_bdl_batch_stats = lambda ids, season: {b: dict(_bat) for b in ids}
+
+
+def _bat_seasons():
+    with connection.get_session() as db:
+        return {r.player_id for r in db.query(PlayerSeason).filter(PlayerSeason.year == Y, PlayerSeason.player_id.in_(BATTERS))}
+
+
+for job, run in (
+        ("nightly", lambda: main._nightly_phase(lambda db: BATTERS, nu.crud.save_player_seasons, nu._build_current_batter_entry,
+                                                ds._parse_bdl_batter_row, "batters", Player, Y)),
+        ("catch-up", nu.run_catchup_update)):
+    run()
+    check(f"{job}: last year's at-bat isn't saved as this year's; the other two are", _bat_seasons() == {22, 23}, _bat_seasons())
+    with connection.get_session() as db:
+        db.query(PlayerSeason).filter(PlayerSeason.year == Y, PlayerSeason.player_id.in_(BATTERS)).delete()
+        db.commit()
+# leave nothing behind for the checks below
+with connection.get_session() as db:
+    db.query(BattingGameLog).filter(BattingGameLog.player_id.in_(BATTERS)).delete()
+    db.query(PlayerSeason).filter(PlayerSeason.player_id.in_(BATTERS)).delete()
+    db.query(Player).filter(Player.player_id.in_(BATTERS)).delete()
+    db.commit()
 ds._fetch_bdl_batch_stats, ds._get_bdl_key = _saved
 
 print("careers")

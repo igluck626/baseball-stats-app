@@ -243,6 +243,8 @@ def _update_batters(current_year: int) -> tuple[int, int, list[int]]:
         bdl_id_map = data_service._without_shared_bdl_ids(
             bdl_id_map, data_service._shared_bdl_ids(db), "batters")
         debut_map:  dict[int, int | None]    = {r.player_id: r.mlb_debut for r in bio_rows}
+    with connection.get_session() as db:
+        last_year_lines = data_service._carried_over_batting(db, current_year)
     bdl_mapped = sum(1 for v in bdl_id_map.values() if v is not None)
     log.info(
         f"{len(player_ids)} batters in database "
@@ -289,7 +291,8 @@ def _update_batters(current_year: int) -> tuple[int, int, list[int]]:
                     bdl_stats=bdl_stats,
                     mlb_debut=debut_map.get(player_id),
                 )
-                if entry is None:
+                # Last year's line again, for a man who hasn't batted this year.
+                if entry is None or data_service._is_carried_over_batting(entry, last_year_lines.get(player_id)):
                     skipped += 1
                     continue
                 batch_entries.append((player_id, entry))
@@ -967,6 +970,7 @@ def run_catchup_update() -> dict:
     with connection.get_session() as db:
         _shared = data_service._shared_bdl_ids(db)
         last_year_lines = data_service._carried_over_pitching(db, current_year)
+        last_year_bats = data_service._carried_over_batting(db, current_year)
     bat_bdl_map = data_service._without_shared_bdl_ids(bat_bdl_map, _shared, "catchup batters")
     pit_bdl_map = data_service._without_shared_bdl_ids(pit_bdl_map, _shared, "catchup pitchers")
     pit_debut_map: dict[int, int | None] = {r.player_id: r.mlb_debut   for r in pit_bio}
@@ -1036,7 +1040,10 @@ def run_catchup_update() -> dict:
                                 bdl_stats=bdl_stats,
                                 mlb_debut=bat_debut_map.get(player_id),
                             )
-                            if entry is not None:
+                            if entry is not None and data_service._is_carried_over_batting(
+                                    entry, last_year_bats.get(player_id)):
+                                counts["already_current"] += 1      # last year's line again
+                            elif entry is not None:
                                 crud.save_player_seasons(db, player_id, [entry])
                                 counts["updated"] += 1
                             else:

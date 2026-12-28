@@ -5510,6 +5510,23 @@ def _carried_over_pitching(db, season: int) -> dict[int, dict]:
     return {r["player_id"]: dict(r) for r in rows}
 
 
+def _carried_over_batting(db, season: int) -> dict[int, dict]:
+    """The same for batting: last year's line of every player with no plate appearance in this
+    `season`'s game logs (a pitcher who batted once last year got that at-bat again; five in 2026)."""
+    from sqlalchemy import text as _text
+    rows = db.execute(_text(
+        'SELECT player_id, "AB", "R", "H", "HR", "RBI", "BB", "SO" FROM player_seasons p WHERE year = :y AND "AB" > 0 '
+        "AND NOT EXISTS (SELECT 1 FROM batting_gamelogs g WHERE g.player_id = p.player_id AND g.season = :s "
+        'AND COALESCE(g."PA", 0) + COALESCE(g."AB", 0) + COALESCE(g."BB", 0) > 0)'),
+        {"y": season - 1, "s": season}).mappings().all()
+    return {r["player_id"]: dict(r) for r in rows}
+
+
+def _is_carried_over_batting(entry: dict, last: Optional[dict]) -> bool:
+    """True when `entry` is last year's batting line again. G is left out: balldontlie sends 1."""
+    return bool(last) and all(entry.get(k) == last[k] for k in ("AB", "R", "H", "HR", "RBI", "BB", "SO"))
+
+
 def _is_carried_over(entry: dict, last: Optional[dict]) -> bool:
     """True when `entry` is last year's line again (see `_carried_over_pitching`)."""
     if not last or entry.get("IP") is None:
