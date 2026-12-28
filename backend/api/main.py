@@ -1363,7 +1363,9 @@ def _form_warmup_worker() -> None:
         _warm_form_baseline("utc-midnight")
 
 
-app = FastAPI(title="Baseball Stats API", version="0.1.0", lifespan=lifespan)
+# No /docs, /redoc or /openapi.json: they listed every /admin route, and what each does, to anyone.
+app = FastAPI(title="Baseball Stats API", version="0.1.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
 
 
 # ---------------------------------------------------------------------------
@@ -1433,7 +1435,7 @@ def _dedupe_gamelogs_with_evidence() -> dict:
 async def _negro_leagues_filter(request: Request, call_next):
     # Marks a user request (GET/HEAD, POST /ask; never /admin) so its database transactions read the filtered views
     # when HIDE_NEGRO_LEAGUES is on (api/nel_visibility.py). The route runs in a task that copies this context.
-    token = nel_visibility.enter(request.method, request.url.path)
+    token = nel_visibility.enter(request.method, request.scope["path"])
     try:
         return await call_next(request)
     finally:
@@ -1442,7 +1444,10 @@ async def _negro_leagues_filter(request: Request, call_next):
 
 @app.middleware("http")
 async def _require_admin_token(request: Request, call_next):
-    path = request.url.path
+    # ⚠️ THE ROUTED PATH, NEVER `request.url.path`. Starlette builds `request.url` from the Host header, so
+    # `Host: a?` turned /admin/x into a path of "" here while the router still ran /admin/x: the check was
+    # skipped and the route ran (CVE-2026-48710, reproduced 2026-12-28). scope["path"] is what gets routed.
+    path = request.scope["path"]
     # `== "/admin"` as well as the prefix, so a bare /admin cannot slip past;
     # `/admin/` rather than `/admin` for the prefix so a future `/administer`
     # route is not accidentally swept in.
@@ -3476,7 +3481,7 @@ def meta_coverage():
             rows = db.execute(_sa_text(_COVERAGE_SEASON_COUNTS_SQL)).fetchall()
     except Exception as exc:  # noqa: BLE001
         return {"retrosheet_last_season": _COVERAGE_FALLBACK_SEASON,
-                "source": "fallback", "reason": str(exc)[:120]}
+                "source": "fallback", "reason": type(exc).__name__}
 
     counts = {int(r[0]): int(r[1]) for r in rows if r[0] is not None}
     if not counts:
@@ -3821,7 +3826,7 @@ def games_records(date: datetime.date = Query(..., description="yyyy-mm-dd")):
                 rows = [dict(r._mapping) for r in db.execute(
                     _sa_text("SELECT * FROM team_game_results WHERE game_date = :d"), {"d": date})]
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=503, detail=f"game records unavailable: {str(exc)[:80]}")
+            raise HTTPException(status_code=503, detail="game records unavailable")
         body = {"date": date.isoformat(), "source": "retrosheet",
                 "games": game_records.history_payload(rows, _synthetic_game_pk)}
         # Cached only when it found games. An empty answer may be a table not
@@ -15446,6 +15451,7 @@ _ASK_SYSTEM = (
 _ASK_DAILY_LIMIT        = int(os.getenv("ASK_DAILY_LIMIT", "30"))
 _ASK_GLOBAL_DAILY_LIMIT = int(os.getenv("ASK_GLOBAL_DAILY_LIMIT", "5000"))
 _ASK_HASH_SALT          = os.getenv("ASK_HASH_SALT", "baseball-ask")
+_ASK_MAX_CHARS          = 500      # every character is paid for; the longest battery question is far shorter
 _ask_counts: dict = {}   # (day, id_hash) -> count
 _ask_global: dict = {}   # day -> count
 _ask_rl_lock = threading.Lock()
@@ -16837,6 +16843,8 @@ def ask(request: Request,
     q = (question or "").strip()
     if not q:
         raise HTTPException(status_code=400, detail="question is required")
+    if len(q) > _ASK_MAX_CHARS:
+        raise HTTPException(status_code=400, detail=f"Please keep the question under {_ASK_MAX_CHARS} characters.")
 
     # ---- rate limit (per-identity + global daily) -----------------------
     identity = x_device_id or (request.client.host if request.client else "?")
@@ -16916,7 +16924,8 @@ def ask(request: Request,
                         extra_headers={"anthropic-beta": "extended-cache-ttl-2025-04-11"},
                     )
                 except Exception as exc:  # noqa: BLE001
-                    raise HTTPException(status_code=502, detail=f"LLM translate failed: {exc}")
+                    log.exception("ask translate failed")
+                    raise HTTPException(status_code=502, detail="Couldn't read that question right now. Please try again.")
                 u = getattr(msg, "usage", None)
                 if u:
                     _cc = getattr(u, "cache_creation_input_tokens", 0) or 0
@@ -17002,7 +17011,8 @@ def ask(request: Request,
         timing["total"] = round((time.perf_counter() - t_all) * 1000, 1)
         _ask_log_write(q, norm, raw_tool_name, raw_tool_input, base, cached, id_hash,
                        in_tok, out_tok, timing)
-        return base
+        # The exception's text (SQL, table names, a host) stays in the log, not in the answer.
+        return {**base, "error": "query failed"} if base.get("error") else base
 
     # ---- UNSUPPORTED-CONCEPT GUARD (deterministic, GLOBAL — before any tool
     # dispatch). A concept we can't answer (PA, extra bases, winning %) that the
