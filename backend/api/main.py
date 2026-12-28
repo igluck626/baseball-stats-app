@@ -6383,36 +6383,6 @@ def admin_backfill_gamelogs_status():
         return dict(_backfill_state)
 
 
-@app.post("/admin/delete-historical-gamelogs")
-def admin_delete_historical_gamelogs(
-    confirm: bool = Query(False, description="Must be true to proceed."),
-):
-    """DELETE every row from `batting_gamelogs` and `pitching_gamelogs`
-    where `season < 2026`. Used to wipe a partial BDL backfill before
-    running the full MLB Stats API historical re-load. Requires
-    `?confirm=true` to prevent accidental fire."""
-    if not connection.db_available():
-        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
-    if not confirm:
-        raise HTTPException(
-            status_code=400,
-            detail="Add ?confirm=true to confirm destructive deletion.",
-        )
-    with connection.get_session() as db:
-        bat_removed = db.execute(
-            _sa_text("DELETE FROM batting_gamelogs WHERE season < 2026")
-        ).rowcount or 0
-        pit_removed = db.execute(
-            _sa_text("DELETE FROM pitching_gamelogs WHERE season < 2026")
-        ).rowcount or 0
-        db.commit()
-    return {
-        "status":           "ok",
-        "batting_removed":  int(bat_removed),
-        "pitching_removed": int(pit_removed),
-    }
-
-
 @app.get("/admin/gamelog-year-coverage")
 def admin_gamelog_year_coverage():
     """Temporary diagnostic: row count in `batting_gamelogs` and
@@ -20866,9 +20836,8 @@ def admin_load_people_bio():
 
     Primarily exists to populate the death-date columns added after the
     initial Lahman import without re-running batting/pitching/fielding/
-    awards. `crud.save_player` / `save_pitcher` upsert per-field (never
-    overwriting a non-null with null), so this safely fills the new
-    columns on existing rows and refreshes other bio fields in place.
+    awards. Only blanks are filled (`lahman_load._bio_to_save`): a value we
+    hold is never replaced, and `mlb_last_season` is never touched.
 
     Same bridge-building shape as `/admin/load-award-shares`: the
     Chadwick bbref→mlbam map, supplemented with bbref_ids from our own

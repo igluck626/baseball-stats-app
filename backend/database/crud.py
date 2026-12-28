@@ -141,9 +141,11 @@ def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT, 
       1. the whole name equals the query (a full-name query only),
       2. a word of the name starts with the query's first word ("jo" → "Joe", "Jose", "Johnson"
          before "Bojo"),
-      3. career WAR, plus ACTIVE_BOOST for a player who played in `active_season` — people mostly search
-         for the better-known players (Isaac, 2026-12-01): "mike" → Trout, Schmidt, Mussina, Piazza; the boost
-         keeps today's players in sight ("juan" → Soto before Marichal),
+      3. career WAR, plus ACTIVE_BOOST for a player who played in `active_season`, or who played the season
+         before it and isn't retired (`mlb_last_season` NULL) — people mostly search for the better-known
+         players (Isaac, 2026-12-01): "mike" → Trout, Schmidt, Mussina, Piazza; the boost keeps today's players
+         in sight ("juan" → Soto before Marichal). The season before counts because from Opening Day
+         `active_season` is the new year: each man lost the boost until his own first game,
       4. the latest season with games, then the name.
     `war_version` is the war_seasons version the API serves (war_source.active_version); None = the
     stored WAR columns.
@@ -174,7 +176,8 @@ def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT, 
     else:
         war_sql = ("((SELECT coalesce(sum(\"WAR\"), 0) FROM player_seasons WHERE player_id = {t}.player_id) + "
                    "(SELECT coalesce(sum(\"WAR\"), 0) FROM pitcher_seasons WHERE player_id = {t}.player_id))").format(t=t)
-    boost = (" + CASE WHEN {l} >= {a} THEN {b} ELSE 0 END".format(l=latest_sql, a=int(active_season), b=ACTIVE_BOOST)
+    boost = (" + CASE WHEN {l} >= {a} OR ({l} = {a} - 1 AND {t}.mlb_last_season IS NULL) THEN {b} ELSE 0 END"
+             .format(l=latest_sql, a=int(active_season), b=ACTIVE_BOOST, t=t)
              if active_season else "")
     latest_col = literal_column(latest_sql)
     score_col = literal_column("(" + war_sql + boost + ")")
@@ -832,17 +835,32 @@ def get_team_franchise(db: Session, team_id: str) -> str | None:
     return row.franch_id if row else None
 
 
-def save_team_seasons(db: Session, rows: list[dict]) -> None:
+def save_team_seasons(db: Session, rows: list[dict], fill_only: bool = False) -> None:
     """Upsert team-season rows. Stamps last_updated=utcnow() on every row so
-    the standings endpoint can show "data as of X"."""
+    the standings endpoint can show "data as of X".
+
+    `fill_only` (the yearly Lahman load): on a row we already hold, only its blank columns are
+    written and its stamp is left alone, so corrected standings stay corrected."""
     now = datetime.datetime.utcnow()
     for r in rows:
+        if fill_only:
+            row = db.get(TeamSeason, (r["year"], r["team_id"]))
+            if row is not None:
+                for k, v in r.items():
+                    if v is not None and getattr(row, k) is None:
+                        setattr(row, k, v)
+                continue
         db.merge(TeamSeason(last_updated=now, **r))
 
 
 # ---------------------------------------------------------------------------
 # Series post (postseason series outcomes — Lahman SeriesPost.csv)
 # ---------------------------------------------------------------------------
+
+def series_post_years(db: Session) -> set[int]:
+    """The years that have postseason series rows."""
+    return {y for (y,) in db.query(SeriesPost.year).distinct()}
+
 
 def save_series_post(db: Session, rows: list[dict]) -> None:
     """Upsert series-post rows by (year, round, team_id_winner).

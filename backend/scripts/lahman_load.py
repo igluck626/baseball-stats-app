@@ -37,6 +37,7 @@ sys.path.insert(0, _BACKEND_DIR)
 from database import connection, crud                                     # noqa: E402
 from chadwick_catchup import _reg_dob, norm_name                          # noqa: E402
 import own_ids                                                            # noqa: E402
+import bio_sources                                                        # noqa: E402
 from database.models import (                                              # noqa: E402
     PitcherSeason, PlayerFielding, PlayerSeason, TeamSeason,
 )
@@ -870,6 +871,27 @@ def _load_pitching(
 # Player / pitcher info from People.csv merged with Chadwick
 # ---------------------------------------------------------------------------
 
+def _bio_to_save(row, info: dict) -> dict:
+    """What a People.csv line may write on a bio row we already hold: its blanks, never a value
+    (`row` None, a new man: all of it).
+
+    The loader used to write every field, so running it on a new release would have undone each
+    name, date and birthplace corrected since, and stamped `mlb_last_season` on every active
+    player (NULL means active), which reads as retired. A birth date, a death date and a
+    birthplace fill whole or not at all (bio_sources.UNITS). `mlb_last_season` belongs to the
+    nightly's active-status sync, and an active man has no final game."""
+    if row is None:
+        return info
+    held = {f: getattr(row, f, None) for f in info}
+    fill, _ = bio_sources.merge(held, [("lahman", {f: info.get(f) for f in bio_sources.FIELDS})])
+    if held.get("mlb_last_season") is None:
+        fill.pop("final_game", None)
+    for f in ("name", "bbref_id", "mlb_debut"):
+        if held.get(f) is None and info.get(f) is not None:
+            fill[f] = info[f]
+    return {"player_id": info["player_id"], **fill}
+
+
 def _load_people_info(
     bridge: dict[str, int],
     batter_ids: set[int],
@@ -941,14 +963,21 @@ def _load_people_info(
         chunk = items[chunk_start:chunk_start + _SAVE_BATCH]
         with connection.get_session() as db:
             for mlbam, info in chunk:
-                if mlbam in batter_ids:
+                bat_row, pit_row = crud.get_player(db, mlbam), crud.get_pitcher(db, mlbam)
+                # A man we hold on one side only doesn't gain a row on the other: a pitcher's season of
+                # batting isn't a hitter's bio row, and the app picks a profile's side from these rows.
+                held = bat_row is not None or pit_row is not None
+                if mlbam in batter_ids and (bat_row is not None or not held):
                     # Player.position is filled in by _compute_primary_positions
                     # after fielding has been loaded.
-                    crud.save_player(db, info)
+                    crud.save_player(db, _bio_to_save(bat_row, info))
                     batters_written += 1
-                if mlbam in pitcher_ids:
-                    # Pitcher.position is always "P".
-                    crud.save_pitcher(db, {**info, "position": "P"})
+                if mlbam in pitcher_ids and (pit_row is not None or not held):
+                    # A new pitcher's position is "P"; one we hold keeps his ("SP", "RP").
+                    pit = _bio_to_save(pit_row, info)
+                    if pit_row is None or pit_row.position is None:
+                        pit["position"] = "P"
+                    crud.save_pitcher(db, pit)
                     pitchers_written += 1
         _set_state(state, lock,
                    players_written=batters_written,
@@ -1050,6 +1079,10 @@ def _compute_primary_positions(
     position the player accumulated the most games at. Falls back to "P" if
     they only ever pitched. Pitcher.position is set to "P" at people-load
     time so this only updates Player rows.
+
+    Only a BLANK position is set, and only for a man with no pitcher row: beside a pitcher row a
+    blank says the hitter row is a shadow (data_service._batter_row_is_phantom), and a position we
+    hold is the nightly's or a correction.
     """
     _set_state(state, lock, phase="primary_positions")
     log.info("Computing primary fielding position per Player ...")
@@ -1084,7 +1117,7 @@ def _compute_primary_positions(
         with connection.get_session() as db:
             for pid, pos in chunk:
                 p = crud.get_player(db, pid)
-                if p is not None:
+                if p is not None and p.position is None and crud.get_pitcher(db, pid) is None:
                     p.position = pos
                     updated += 1
         _set_state(state, lock, positions_set=updated)
@@ -1462,7 +1495,7 @@ def _load_teams(
     for chunk_start in range(0, len(rows), BATCH):
         chunk = rows[chunk_start:chunk_start + BATCH]
         with connection.get_session() as db:
-            crud.save_team_seasons(db, chunk)
+            crud.save_team_seasons(db, chunk, fill_only=True)
             saved += len(chunk)
         _set_state(state, lock, teams_loaded=saved)
 
@@ -1494,11 +1527,18 @@ def _load_series_post(
     _set_state(state, lock, phase="series_post")
     log.info(f"Reading {SERIES_POST_CSV} ...")
 
+    # A year we already hold is left alone. 2026's series were written from balldontlie, and the
+    # table's key holds the round name, so Lahman's names for the same series would add them twice.
+    with connection.get_session() as db:
+        held = crud.series_post_years(db)
+
     rows: list[dict] = []
     with open(SERIES_POST_CSV, newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
             year = int(row["yearID"])
             if year >= CUTOFF_YEAR:
+                continue
+            if year in held:
                 continue
             rows.append({
                 "year":             year,

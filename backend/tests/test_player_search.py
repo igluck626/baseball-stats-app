@@ -102,6 +102,19 @@ with eng.connect() as c:
 check("the database folds a name exactly as Python folds the query", " ".join(got.split()) == crud.normalize_name(odd),
       (got, crud.normalize_name(odd)))
 
+print("Opening Day: 2027 has begun and Connor Joe (2026) hasn't played yet")
+with eng.begin() as c:
+    c.execute(text("INSERT INTO player_seasons (player_id, year, team, \"G\") VALUES (30, 2027, 'NYA', 1)"))
+rank = lambda: [r.name for r, _ in crud.search_bio_ranked(connection.get_session().__enter__(), Player, "joe", war_version="v2", active_season=2027)]
+check("a man who played last season and isn't retired keeps the boost (10+25 = 35, behind 40, ahead of the rest)",
+      rank()[:3] == ["Joe Oldtimer", "Joe 100%_Sign", "Connor Joe"], rank()[:4])
+key = lambda pid: next(k[2] for r, k in crud.search_bio_ranked(connection.get_session().__enter__(), Player, "joe",
+                                                               war_version="v2", active_season=2027) if r.player_id == pid)
+check("...his score is WAR + 25", key(2) == -35.0, key(2))
+with eng.begin() as c:
+    c.execute(text("UPDATE players SET mlb_last_season = 2026 WHERE player_id = 2"))
+check("...a retired one doesn't", key(2) == -10.0, key(2))
+
 print("errors")
 import main  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
