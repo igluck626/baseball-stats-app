@@ -55,7 +55,14 @@ jobs:
           code="$(curl -sS --max-time 30 --retry 3 --retry-delay 5 -w '%{http_code}' -o standings.json "${STANDINGS_BASE}${year}")"
           if [ "$code" = "404" ]; then
             # From Jan 1 until balldontlie publishes the new season's standings there is
-            # nothing to refresh: the nightly has no rows to stamp. Not a stall.
+            # nothing to refresh: the nightly has no rows to stamp. Not a stall, unless
+            # Opening Day has passed (backend/scripts/check_nightly.py decides).
+            curl -sS --max-time 30 --retry 3 --retry-delay 5 "${STANDINGS_BASE%/teams/*}/season/phase?season=${year}" -o phase.json || echo '{}' > phase.json
+            python3 -c 'import json; json.load(open("phase.json"))' || echo '{}' > phase.json
+            python3 backend/scripts/check_nightly.py no-standings phase.json || {
+              { echo "status=no_standings_in_season"; echo "age_hours=-1"; echo "stamp=none"; } >> "$GITHUB_OUTPUT"
+              exit 0
+            }
             { echo "status=no_season_yet"; echo "age_hours=-1"; echo "stamp=none"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
