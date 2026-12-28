@@ -153,6 +153,12 @@ struct HeatTierBadge: View {
     let tier: String?
     var size: CGFloat = 12
 
+    /// "Hot form", or nil for a tier that shows no badge.
+    static func spoken(_ tier: String) -> String? {
+        let style = HeatTierStyle.for(tier)
+        return style.icon == nil ? nil : "\(style.label) form"
+    }
+
     var body: some View {
         if let tier, let icon = HeatTierStyle.for(tier).icon {
             let style = HeatTierStyle.for(tier)

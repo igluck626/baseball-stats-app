@@ -42,6 +42,7 @@ struct LeaderboardsView: View {
     /// player rows. Primary navigation (mode pills, kind toggle,
     /// stat picker) stays pinned at the top regardless.
     @State private var showFilters = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Hashable identifier for the `.task(id:)` modifier. The VM
     /// owns all the actual filter state and a `commitToken` that
@@ -259,7 +260,11 @@ struct LeaderboardsView: View {
     /// filter toggle reveals / hides the secondary filters panel
     /// below the row.
     private var kindAndStatBar: some View {
-        HStack(spacing: 10) {
+        // Accessibility sizes: Batting/Pitching take their own line.
+        let row = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return row {
             Picker("Kind", selection: $viewModel.playerKind) {
                 ForEach(LeaderboardsViewModel.PlayerKind.allCases) { kind in
                     Text(kind.label).tag(kind)
@@ -268,8 +273,10 @@ struct LeaderboardsView: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: .infinity)
 
-            statMenu
-            filterToggleButton
+            HStack(spacing: 10) {
+                statMenu
+                filterToggleButton
+            }
         }
     }
 
@@ -432,7 +439,8 @@ struct LeaderboardsView: View {
                 ZStack {
                     NavigationLink(value: entry.player) { EmptyView() }
                         .opacity(0)
-                    LeaderboardRow(entry: entry, format: rowFormat, showHeat: showHeat)
+                    LeaderboardRow(entry: entry, format: rowFormat, showHeat: showHeat,
+                                   statName: LeaderboardsViewModel.displayName(viewModel.selectedStat))
                 }
                 // Reclaims the vertical half of `.insetGrouped`'s default row
                 // inset: 6 rows fit before, 8 after, with the row itself

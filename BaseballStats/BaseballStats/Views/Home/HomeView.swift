@@ -652,6 +652,11 @@ private struct TeamHeroCard: View {
         TeamColors.color(for: entry.lahmanCode) ?? Color.accentColor
     }
 
+    /// `teamColor` for text and icons, readable on this card.
+    private var teamTextColor: Color {
+        teamColor.readableTeamText(dark: colorScheme == .dark)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
@@ -1072,11 +1077,11 @@ private struct TeamHeroCard: View {
                                           endedLocally: endedGames)
                 Image(systemName: nextIsLive ? "dot.radiowaves.left.and.right" : "calendar")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(nextIsLive ? .red : teamColor)
+                    .foregroundStyle(nextIsLive ? .red : teamTextColor)
                     .frame(width: 26, height: 26)
                     .background(
                         Circle().fill(
-                            (nextIsLive ? Color.red : teamColor).opacity(0.12)
+                            (nextIsLive ? Color.red : teamTextColor).opacity(0.12)
                         )
                     )
                 Text(HomeGameUtils.nextGameLine(game: next, favoriteBDLId: entry.bdlTeamId,
@@ -1099,9 +1104,9 @@ private struct TeamHeroCard: View {
         HStack(spacing: 10) {
             Image(systemName: result.state == .champion ? "trophy.fill" : "flag.checkered")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(teamColor)
+                .foregroundStyle(teamTextColor)
                 .frame(width: 26, height: 26)
-                .background(Circle().fill(teamColor.opacity(0.12)))
+                .background(Circle().fill(teamTextColor.opacity(0.12)))
             Text(HomeGameUtils.seasonResultLine(result))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
@@ -1164,7 +1169,7 @@ private struct TeamHeroCard: View {
                         .font(.caption2.weight(.bold))
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(teamColor)
+                .foregroundStyle(teamTextColor)
             }
         }
     }
@@ -1491,7 +1496,7 @@ private struct TeamLeadersSection: View {
                             .font(.caption2.weight(.bold))
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(colorScheme == .dark ? tint.brightenedForDarkText() : tint)
+                    .foregroundStyle(tint.readableTeamText(dark: colorScheme == .dark))
                 }
             }
 
@@ -1673,10 +1678,9 @@ private struct TeamToolsCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// Team accent, brightened in dark mode — same source as the old header
-    /// capsule bar.
+    /// Team accent, moved as far as it must to read on the card.
     private var iconTint: Color {
-        colorScheme == .dark ? tint.brightenedForDarkText() : tint
+        tint.readableTeamText(dark: colorScheme == .dark)
     }
 
     /// Divider starts after the icon (leading inset) like a grouped list.
@@ -1996,7 +2000,7 @@ private struct TeamNewsSection: View {
                             .font(.caption2.weight(.bold))
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(colorScheme == .dark ? tint.brightenedForDarkText() : tint)
+                    .foregroundStyle(tint.readableTeamText(dark: colorScheme == .dark))
                 }
             }
 

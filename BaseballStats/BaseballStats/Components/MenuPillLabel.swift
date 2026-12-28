@@ -22,6 +22,8 @@ struct MenuPillLabel: View {
         HStack(spacing: 4) {
             Text(text)
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()        // "WAR" broke across two lines at the largest sizes
             if showsChevron {
                 Image(systemName: "chevron.down")
                     .font(.caption2.weight(.semibold))

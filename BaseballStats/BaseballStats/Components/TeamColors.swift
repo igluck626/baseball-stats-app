@@ -288,10 +288,9 @@ extension TeamColors {
         contrast(c, markerRow(c, dark: dark))
     }
 
-    /// The team's colour moved just far enough to reach `markerTarget` against its
-    /// row, or nil if no step can.
-    static func markerRGB(from base: RGB, dark: Bool) -> RGB? {
-        if markerContrast(base, dark: dark) >= markerTarget { return base }
+    /// `base` moved a step at a time away from its surface, hue kept: darker in
+    /// light mode; brighter, then eased toward white, in dark mode.
+    static func steps(from base: RGB, dark: Bool) -> [RGB] {
         let (h, s, v) = base.hsv
         var candidates: [RGB] = []
         if dark {
@@ -304,7 +303,14 @@ extension TeamColors {
         } else {
             for i in 1...100 { candidates.append(RGB(h: h, s: s, v: max(0, v - 0.01 * Double(i)))) }
         }
-        return candidates.first { markerContrast($0, dark: dark) >= markerTarget }
+        return candidates
+    }
+
+    /// The team's colour moved just far enough to reach `markerTarget` against its
+    /// row, or nil if no step can.
+    static func markerRGB(from base: RGB, dark: Bool) -> RGB? {
+        if markerContrast(base, dark: dark) >= markerTarget { return base }
+        return steps(from: base, dark: dark).first { markerContrast($0, dark: dark) >= markerTarget }
     }
 
     /// The current-batter marker's colour for a club, or nil for a code that
@@ -321,4 +327,45 @@ extension TeamColors {
     }
 
     static func hex(for teamCode: String) -> String? { hexByCode[teamCode.uppercased()] }
+}
+
+// MARK: - Team-coloured text
+//
+// Home and the schedule set small text in the favourite team's colour (the
+// countdown, "Full Schedule", "See All Stats"). The raw brand colour is too dark
+// for a dark card for most clubs and too pale for a light one for a few (DET and
+// CWS under 1.4:1 on black, ARI 1.5:1 on white). Same rule as the marker above:
+// keep the hue, move only as far as it must, but to WCAG 2's 4.5:1 for text.
+extension TeamColors {
+    static let textTarget = 4.55
+    /// The strongest wash `teamWashBackground` lays down, and the countdown tile's
+    /// extra tint on top of it: the hardest surface team text sits on.
+    static func textSurface(_ c: RGB, team: RGB, dark: Bool) -> RGB {
+        let page = dark ? RGB(r: 0, g: 0, b: 0) : RGB(r: 255, g: 255, b: 255)
+        var wash = team
+        if dark {
+            let (h, s, v) = team.hsv
+            wash = RGB(h: h, s: min(s, 0.85), v: min(v + 0.22, 0.92))     // `brightenedForDark`
+        }
+        return c.over(wash.over(page, opacity: dark ? 0.20 : 0.16), opacity: dark ? 0.18 : 0.08).rounded
+    }
+
+    /// The team's colour as text on its own tinted card. A colour that already
+    /// reads is returned untouched.
+    static func textRGB(from base: RGB, dark: Bool) -> RGB {
+        func reads(_ c: RGB) -> Bool { contrast(c, textSurface(c, team: base, dark: dark)) >= textTarget }
+        if reads(base) { return base }
+        let end = dark ? RGB(r: 255, g: 255, b: 255) : RGB(r: 0, g: 0, b: 0)
+        return steps(from: base, dark: dark).first(where: reads) ?? end
+    }
+}
+
+extension Color {
+    /// This team colour, readable as text on a team-tinted card. See `TeamColors.textRGB`.
+    func readableTeamText(dark: Bool) -> Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
+        func channel(_ x: CGFloat) -> Double { min(max(Double(x) * 255, 0), 255).rounded() }
+        return TeamColors.textRGB(from: .init(r: channel(r), g: channel(g), b: channel(b)), dark: dark).color
+    }
 }

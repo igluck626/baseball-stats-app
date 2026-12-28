@@ -23,6 +23,8 @@ struct LeaderboardRow: View {
     /// seasons, all-time, and career. Defaults to false so any caller that
     /// forgets to set it can't accidentally show stale form.
     var showHeat: Bool = false
+    /// The stat the value is of, for VoiceOver.
+    var statName: String? = nil
 
     enum ValueFormat {
         /// Counting stats — HR / H / R / RBI / SB / BB / SO / W / SV /
@@ -45,7 +47,36 @@ struct LeaderboardRow: View {
         case percent
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// 22pt at the default size; grows with the rank's own text.
+    @ScaledMetric(relativeTo: .callout) private var rankWidth: CGFloat = 22
+
     var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize { stackedRow } else { singleLineRow }
+        }
+        .padding(.vertical, 6)
+        // One row, one button to VoiceOver, instead of four loose texts and an arrow.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Accessibility sizes: the name gets the full width, under its rank and value.
+    private var stackedRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                rankText
+                Spacer(minLength: 0)
+                valueText
+                chevron
+            }
+            nameLine(lines: 2)
+            teamText
+        }
+    }
+
+    private var singleLineRow: some View {
         HStack(spacing: 10) {
             rankCell
 
@@ -57,57 +88,86 @@ struct LeaderboardRow: View {
             // flex, long names ("Vladimir Guerrero Jr.") shrink down
             // to 75% before any truncation happens.
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(entry.player.name)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .layoutPriority(1)
-                    // Side-specific form accent (batting heat on batting
-                    // boards, pitching heat on pitching boards — the backend
-                    // resolves the correct side). Hidden for nil/neutral.
-                    if showHeat {
-                        HeatTierBadge(tier: entry.player.heat_tier)
-                    }
-                    Spacer(minLength: 0)
-                    if entry.player.is_hof == true {
-                        hofBadge
-                    }
-                }
-                if let teamLine {
-                    Text(teamLine)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
+                nameLine(lines: 1)
+                teamText
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(formattedValue)
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            valueText
+            chevron
         }
-        .padding(.vertical, 6)
     }
 
     // MARK: - Subviews
 
-    private var rankCell: some View {
+    private func nameLine(lines: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(entry.player.name)
+                .font(.title3.weight(.semibold))
+                .lineLimit(lines)
+                .minimumScaleFactor(lines == 1 ? 0.75 : 0.6)
+                .layoutPriority(1)
+            // Side-specific form accent (batting heat on batting
+            // boards, pitching heat on pitching boards — the backend
+            // resolves the correct side). Hidden for nil/neutral.
+            if showHeat {
+                HeatTierBadge(tier: entry.player.heat_tier)
+            }
+            Spacer(minLength: 0)
+            if entry.player.is_hof == true {
+                hofBadge
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var teamText: some View {
+        if let teamLine {
+            Text(teamLine)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+    }
+
+    private var valueText: some View {
+        Text(formattedValue)
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+    }
+
+    /// "Rank 1, Pete Crow-Armstrong, CHC 2026, 9.1 WAR".
+    private var spokenLabel: String {
+        let heat = showHeat ? entry.player.heat_tier.flatMap { HeatTierBadge.spoken($0) } : nil
+        return ["Rank \(entry.rank)", entry.player.name,
+                entry.player.is_hof == true ? "Hall of Fame" : nil,
+                teamLine?.replacingOccurrences(of: " · ", with: " "),
+                [formattedValue, statName].compactMap { $0 }.joined(separator: " "),
+                heat].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private var rankText: some View {
         Text("\(entry.rank)")
             .font(.callout.weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(.secondary)
+    }
+
+    private var rankCell: some View {
+        rankText
             // Fixed width keeps the NAME column aligned across single/
             // double-digit ranks — it kept the headshot column aligned before
             // that, which is where the 22pt came from.
-            .frame(width: 22, alignment: .trailing)
+            .frame(width: rankWidth, alignment: .trailing)
     }
 
     // A 50×60 portrait sat between the rank and the name until the imagery

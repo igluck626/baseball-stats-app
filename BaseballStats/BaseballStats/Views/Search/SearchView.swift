@@ -229,11 +229,7 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+            .background(SearchCardBackground())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -263,11 +259,7 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+            .background(SearchCardBackground())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -366,11 +358,7 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+            .background(SearchCardBackground())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -397,6 +385,7 @@ struct SearchView: View {
                     }
                     .padding(.horizontal, 16)
                 }
+                .scrollClipDisabled()       // the scroll view would cut the shadows off square
                 .disabled(true)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -410,6 +399,7 @@ struct SearchView: View {
                     }
                     .padding(.horizontal, 16)
                 }
+                .scrollClipDisabled()       // the scroll view would cut the shadows off square
             }
         }
     }
@@ -516,6 +506,19 @@ private struct HeatPlayerCard: View {
     }
 }
 
+// MARK: - Card surface
+
+/// Search's card: the same solid surface as the leaderboard list, with the shadow
+/// on the shape alone. A translucent material under a view-level shadow showed the
+/// shadow THROUGH the card in light mode, so the cards read as grey smudges.
+private struct SearchCardBackground: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(Color(.secondarySystemGroupedBackground))
+            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+    }
+}
+
 // MARK: - BrowseCard
 
 /// Compact horizontally-scrollable card for the discover shelf.
@@ -523,6 +526,8 @@ private struct HeatPlayerCard: View {
 /// the app's ultra-thin-material cards.
 private struct BrowseCard: View {
     let player: PlayerSearchResult
+    /// Grows with the text, so a name isn't cut to three letters at the largest sizes.
+    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 116
 
     // RECLAIMED, and the card shrinks with it — the width is pinned at 116pt
     // but the height was only ever the sum of its parts, so losing the 64pt
@@ -542,14 +547,10 @@ private struct BrowseCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: 116)
+        .frame(width: width)
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        .background(SearchCardBackground())
         .foregroundStyle(.primary)
     }
 
@@ -568,11 +569,7 @@ private struct BrowseCard: View {
         .frame(width: 116)
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        .background(SearchCardBackground())
     }
 
     /// "OF · NYY" / "RF" / "Team" — same precedence the row uses

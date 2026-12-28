@@ -40,6 +40,12 @@ struct SeasonCountdownCard: View {
     var tint: Color? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// The team's colour, moved as far as it must to read on the tinted card.
+    private var textColor: Color {
+        tint?.readableTeamText(dark: colorScheme == .dark) ?? .primary
+    }
 
     // ⚠️ NO VIEW AT ALL WITHOUT A COUNTDOWN, not an empty one: inside a stack
     // an empty placeholder still takes the stack's spacing, so all season Home
@@ -63,9 +69,17 @@ struct SeasonCountdownCard: View {
             // midnight on a screen left open.
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if let r = c.remaining(context.date) {
-                    ViewThatFits(in: .horizontal) {
-                        clock(r)
-                        countText(c, now: context.date)
+                    Group {
+                        // At the top two sizes the clock "fits" only by letting its
+                        // unit labels run past their tiles.
+                        if dynamicTypeSize >= .accessibility4 {
+                            countText(c, now: context.date)
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                clock(r)
+                                countText(c, now: context.date)
+                            }
+                        }
                     }
                     .padding(.vertical, 6)
                 } else if c.countText(context.date) != nil {
@@ -102,7 +116,7 @@ struct SeasonCountdownCard: View {
             Text(value)
                 .font(.title.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(tint ?? .primary)
+                .foregroundStyle(textColor)
             Text(unit)
                 .font(.caption2.weight(.semibold))
                 .textCase(.uppercase)
@@ -114,7 +128,7 @@ struct SeasonCountdownCard: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill((tint ?? .primary).opacity(colorScheme == .dark ? 0.18 : 0.08))
+                .fill(textColor.opacity(colorScheme == .dark ? 0.18 : 0.08))
         )
     }
 
@@ -122,7 +136,7 @@ struct SeasonCountdownCard: View {
         Text(c.countText(now) ?? "")
             .font(.largeTitle.weight(.bold))
             .monospacedDigit()
-            .foregroundStyle(tint ?? .primary)
+            .foregroundStyle(textColor)
     }
 
     @ViewBuilder

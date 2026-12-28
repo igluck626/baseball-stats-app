@@ -587,6 +587,7 @@ private struct DivisionCard: View {
                 }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
     }
@@ -937,6 +938,7 @@ private struct LeagueTable: View {
                 scrollablePane
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
     }

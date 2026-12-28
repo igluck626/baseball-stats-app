@@ -120,8 +120,10 @@ final class SceneStateFlipUITests: XCTestCase {
         XCTAssertTrue(firstRow.waitForExistence(timeout: 20), "no Career leaderboard rows")
         // The profile has no navigation title, so it's recognised by the player's
         // name on screen with the Leaderboards root gone.
-        let name = try XCTUnwrap(firstRow.staticTexts.allElementsBoundByIndex.map(\.label)
-            .first { $0.contains(" ") && $0.rangeOfCharacter(from: .letters) != nil }, "no player name in the row")
+        // The row is one element to assistive tech: "Rank 1, Barry Bonds, …".
+        let rowLabel = firstRow.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Rank '")).firstMatch.label
+        let name = try XCTUnwrap(rowLabel.components(separatedBy: ", ").dropFirst().first, "no player name in the row")
         firstRow.tap()
         let leadersRoot = app.navigationBars["Leaderboards"]
         XCTAssertTrue(app.staticTexts[name].firstMatch.waitForExistence(timeout: 10))

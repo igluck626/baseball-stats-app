@@ -1635,6 +1635,7 @@ struct PlayerProfileScreen: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
     }
 
@@ -1727,6 +1728,7 @@ struct PlayerProfileScreen: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
     }
 
@@ -1893,12 +1895,12 @@ private struct StatBlock: View {
             // than "3rd AL" and reads cleanly at .caption2 size; the
             // tier color carries the impressiveness signal.
             Text("\(r) · \(lg)")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(rankTierColor(r))
                 .monospacedDigit()
         case .rank(.mlb(let r)):
             Text("\(r) · MLB")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(rankTierColor(r))
                 .monospacedDigit()
         case .outside:
@@ -1906,7 +1908,7 @@ private struct StatBlock: View {
             // treatment as `.unrankable` so the cell only shows a
             // third line when there's an actual rank to display.
             Text("—")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .hidden()
         case .unrankable:
             // Invisible placeholder so non-rankable cells (G, PA,
@@ -1918,7 +1920,7 @@ private struct StatBlock: View {
             // ShapeStyle conformer (`HierarchicalShapeStyle` etc.)
             // and leave the text visible in the system foreground.
             Text("—")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .hidden()
         }
     }
@@ -1932,10 +1934,22 @@ private struct StatBlock: View {
     ///   2–5   → amber-orange (deep-bench top-of-leaderboard)
     ///   6–10  → blue         (clearly above average)
     ///   11–25 → secondary    (in the conversation, no tier signal)
+    private static let gold  = tier(light: (0.53, 0.38, 0.00), dark: (0.85, 0.65, 0.13))
+    private static let amber = tier(light: (0.64, 0.355, 0.00), dark: (0.90, 0.55, 0.10))
+
+    /// Bright gold reads on the dark card but is 2.2:1 on the light one, so light
+    /// mode takes a deeper shade of the same hue (over 4.5:1).
+    private static func tier(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+        Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+    }
+
     private func rankTierColor(_ rank: Int) -> Color {
         switch rank {
-        case 1:       return Color(red: 0.85, green: 0.65, blue: 0.13)
-        case 2...5:   return Color(red: 0.90, green: 0.55, blue: 0.10)
+        case 1:       return Self.gold
+        case 2...5:   return Self.amber
         case 6...10:  return Color(.systemBlue)
         default:      return Color(.secondaryLabel)
         }
@@ -5411,6 +5425,7 @@ private struct PostseasonTableFrame: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
     }
 

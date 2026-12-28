@@ -292,6 +292,7 @@ struct GameLogsView: View {
         // Overview cards (which also use .frame(maxWidth: .infinity)
         // before their material background).
         .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
     }
 
@@ -538,6 +539,7 @@ struct GameLogsView: View {
         }
         // Stretch to parent width — same reasoning as splitsTable.
         .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
     }
 
@@ -732,9 +734,11 @@ private struct MonthSectionLabel: View {
         Text(label)
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
+            // "September 2026" is wider than the frozen column. The other side of
+            // this row is an empty spacer, so the label runs on over it.
+            .fixedSize()
             .padding(.leading, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: monthSectionLabelHeight)
+            .frame(width: gameLogFrozenPaneWidth, height: monthSectionLabelHeight, alignment: .leading)
     }
 }
 
@@ -1666,6 +1670,7 @@ private struct PostseasonGameLogsSection: View {
             .padding(.horizontal, 4)
             table
                 .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
         }
         .task(id: season) { await vm.load(season: season) }

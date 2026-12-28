@@ -32,6 +32,8 @@ struct ScheduleSheet: View {
     /// live box score opened from the schedule subscribes to the shared store.
     @ObservedObject var liveStore: LiveGameStore
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var teamColor: Color {
         TeamColors.color(for: favorite.lahmanCode) ?? .accentColor
     }
@@ -164,7 +166,7 @@ struct ScheduleSheet: View {
         HStack {
             Text(name.uppercased())
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(teamColor)
+                .foregroundStyle(teamColor.readableTeamText(dark: colorScheme == .dark))
                 .tracking(0.8)
             Spacer()
         }
@@ -184,6 +186,7 @@ private struct ScheduleRow: View {
     let game: Game
     let favoriteBDLId: Int
     let teamColor: Color
+    @Environment(\.colorScheme) private var colorScheme
     let onTap: () -> Void
 
     private var opponent: GameTeam {
@@ -238,7 +241,7 @@ private struct ScheduleRow: View {
             // width as the weekday + date layout below, so rows align.
             Text("Today")
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(teamColor)
+                .foregroundStyle(teamColor.readableTeamText(dark: colorScheme == .dark))
                 .frame(width: 64, alignment: .leading)
         } else {
             VStack(alignment: .leading, spacing: 2) {
