@@ -5535,6 +5535,30 @@ def _is_carried_over(entry: dict, last: Optional[dict]) -> bool:
             and all(entry.get(k) == last[k] for k in ("G", "ER", "H", "BB", "SO")))
 
 
+def correct_debut_years(db, season: int) -> int:
+    """Set `mlb_debut` to `season` for every player whose first games are in it. Returns rows changed.
+
+    A new player's bio comes from balldontlie, whose `debut_year` is often a year early (157 of 2026's
+    rookies said 2025, so search showed "2025–2026"). Our own season rows decide instead. Left alone: a
+    man with games in an earlier season, one who appeared in an earlier postseason, and one whose full
+    debut date is in another year. Caller owns the session/commit."""
+    from sqlalchemy import text as _text
+    changed = 0
+    for table in ("players", "pitchers"):
+        changed += db.execute(_text(f"""
+            UPDATE {table} p SET mlb_debut = :y
+            WHERE p.mlb_debut < :y
+              AND (p.debut IS NULL OR left(p.debut, 4) = CAST(:y AS text))
+              AND (EXISTS (SELECT 1 FROM player_seasons s WHERE s.player_id = p.player_id AND s.year = :y AND s."G" > 0)
+                OR EXISTS (SELECT 1 FROM pitcher_seasons s WHERE s.player_id = p.player_id AND s.year = :y AND s."G" > 0))
+              AND NOT EXISTS (SELECT 1 FROM player_seasons s WHERE s.player_id = p.player_id AND s.year < :y AND s."G" > 0)
+              AND NOT EXISTS (SELECT 1 FROM pitcher_seasons s WHERE s.player_id = p.player_id AND s.year < :y AND s."G" > 0)
+              AND NOT EXISTS (SELECT 1 FROM postseason_batting_gamelogs g WHERE g.player_id = p.player_id AND g.season < :y)
+              AND NOT EXISTS (SELECT 1 FROM postseason_pitching_gamelogs g WHERE g.player_id = p.player_id AND g.season < :y)
+        """), {"y": season}).rowcount
+    return changed
+
+
 def recalculate_batting_rates(db, season: int, player_id: Optional[int] = None) -> int:
     """Compute the advanced batting RATE columns — wOBA, K_pct, BB_pct, ISO —
     on `player_seasons` for `season` from the stored components. BDL's

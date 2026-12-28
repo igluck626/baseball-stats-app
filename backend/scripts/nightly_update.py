@@ -172,6 +172,12 @@ def _build_current_batter_entry(
             if value is not None:
                 entry[key] = value
 
+    # balldontlie also sends an empty line for a man who hasn't played this year. Saved, it became a
+    # season row: Drew Anderson (last played 2006) read as a 2026 player, and the row came back every
+    # night. No games and nothing counted: nothing to write.
+    if not any(v for k, v in entry.items() if k not in ("year", "source")):
+        return None
+
     return entry
 
 

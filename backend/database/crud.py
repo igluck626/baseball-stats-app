@@ -3,7 +3,7 @@ import re
 import unicodedata
 from typing import Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import exists, func, or_
 from sqlalchemy import text as _sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
@@ -147,6 +147,7 @@ def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT, 
          in sight ("juan" → Soto before Marichal). The season before counts because from Opening Day
          `active_season` is the new year: each man lost the boost until his own first game,
       4. the latest season with games, then the name.
+    A player with no season and no balldontlie id is left out: his page would be empty.
     `war_version` is the war_seasons version the API serves (war_source.active_version); None = the
     stored WAR columns.
     The unranked search returned every match in no order — "jo" matched 1,877 players and took 18 s,
@@ -156,6 +157,11 @@ def search_bio_ranked(db: Session, model, name: str, limit: int = SEARCH_LIMIT, 
         return []
     q = db.query(model)
     folded = _normalized(model.name)
+    # A man with no season at all has an empty page (37 of them, mostly names from the hidden Negro
+    # Leagues), so he isn't offered. A current player keeps his place before his first game.
+    q = q.filter(or_(model.bdl_id.isnot(None),
+                     exists().where(PlayerSeason.player_id == model.player_id),
+                     exists().where(PitcherSeason.player_id == model.player_id)))
     for t in terms:
         q = q.filter(folded.like(f"%{t}%", escape="\\"))
     first = terms[0]

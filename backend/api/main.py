@@ -943,6 +943,15 @@ def _run_nightly_update() -> None:
         except Exception as exc:
             log.error(f"[nightly] batting-rates phase FAILED (non-fatal): {exc}")
 
+        # Phase 4d — a rookie's debut year from his own first season (balldontlie's is often a year early).
+        try:
+            with connection.get_session() as db:
+                dy_updated = data_service.correct_debut_years(db, current_year)
+                db.commit()
+            log.info(f"[nightly] debut years corrected: {dy_updated}")
+        except Exception as exc:
+            log.error(f"[nightly] debut-year phase FAILED (non-fatal): {exc}")
+
         # Phase 5 — reconcile current-year season teams from BDL's
         # active rosters. Belt-and-suspenders for offseason-trade /
         # FA-signing cases where bref's `Tm` column lags the move.

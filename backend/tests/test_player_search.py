@@ -52,8 +52,13 @@ with eng.begin() as c:
     for pid, name, yr in PITCHERS:
         c.execute(text("INSERT INTO pitchers (player_id, name) VALUES (:p, :n)"), {"p": pid, "n": name})
         c.execute(text("INSERT INTO pitcher_seasons (player_id, year, team, \"G\") VALUES (:p, :y, 'NYA', 10)"), {"p": pid, "y": yr})
-    for i in range(100, 180):                       # 80 more "Joe"s, no WAR, no seasons
-        c.execute(text("INSERT INTO players (player_id, name) VALUES (:p, :n)"), {"p": i, "n": f"Joe Filler{i}"})
+    for i in range(100, 180):                       # 80 more "Joe"s, no WAR, no seasons, on a roster
+        c.execute(text("INSERT INTO players (player_id, name, bdl_id) VALUES (:p, :n, :p)"), {"p": i, "n": f"Joe Filler{i}"})
+    c.execute(text("INSERT INTO players (player_id, name) VALUES (200, 'Emptina Page')"))        # no season, no roster id
+    c.execute(text("INSERT INTO pitchers (player_id, name) VALUES (200, 'Emptina Page')"))
+    c.execute(text("INSERT INTO players (player_id, name, bdl_id) VALUES (201, 'Emptina Rookie', 99201)"))
+    c.execute(text("INSERT INTO players (player_id, name) VALUES (202, 'Emptina Hurler')"))
+    c.execute(text("INSERT INTO pitcher_seasons (player_id, year, team, \"G\") VALUES (202, 1950, 'NYA', 3)"))
     # career WAR (v2): the retired star, a decent current player, a current role player; plus a different version
     for pid, war, role in ((1, 80.0, "hit"), (2, 10.0, "hit"), (20, 3.0, "pit"), (7, 40.0, "hit"), (3, 120.0, "hit"),
                            (6, 5.0, "hit"), (6, 6.0, "pit"), (5, 30.0, "hit")):
@@ -86,6 +91,10 @@ check("a one-word query isn't an exact match for a one-name record, and a two-wa
       "Will Smith (5+6+25 = 36) before 'Smith' (30)", sm.index("Will Smith") < sm.index("Smith"), sm)
 check("name suffixes are ignored: 'Ken Griffey Jr' finds Ken Griffey", names("Ken Griffey Jr") == ["Ken Griffey"])
 check("LIKE wildcards are literal: '100%_' finds only the name that has them", names("100%_") == ["Joe 100%_Sign"], names("100%_"))
+
+print("empty pages")
+check("a man with no season and no roster id isn't offered; a new roster man and a pitcher in the batters' table are",
+      sorted(names("emptina")) == ["Emptina Hurler", "Emptina Rookie"], names("emptina"))
 
 print("accents, initials, apostrophes, hyphens")
 for q, want in (("Ronald Acuna", "Ronald Acuña"), ("Acuña", "Ronald Acuña"), ("acun\u0303a", "Ronald Acuña"),
