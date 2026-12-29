@@ -140,6 +140,7 @@ struct HomeView: View {
                        countdown: countdownStore.countdown) {
             FavoritePlayersSection(
                 favorites:    vm.favoritePlayers,
+                noneChosen:   favoritesStore.playerIds.isEmpty,
                 isLoading:    vm.isLoadingFavorites,
                 isEditing:    $isEditingFavorites,
                 tint:         tint,
@@ -205,8 +206,9 @@ struct TeamPageLayout<Extra: View>: View {
         let twoColumns = HomeColumns.twoColumns(width: pageWidth)
         let columns = HomeColumns.layout(twoColumns: twoColumns)
         ScrollView {
-            // One column on a phone, in the order written; two on a wide window,
-            // News and Leaders on the right (`HomeColumns`).
+            // One column on a phone, in the order written: the short, personal and
+            // daily sections first, the long tables last (Isaac, 2026-12-29). Two on
+            // a wide window, News and Leaders on the right (`HomeColumns`).
             columns {
                 // The offseason countdown, above everything (Isaac, 2026-10-31).
                 // Absent all season — no view, so no gap.
@@ -231,14 +233,12 @@ struct TeamPageLayout<Extra: View>: View {
                     onTapStripGame: { game in path.wrappedValue.append(game) },
                 )
 
-                // Season Stats: the club's totals with MLB ranks. Left column on
-                // a wide window, under the hero card.
-                SeasonStatsCard(bdlTeamId: entry.bdlTeamId, season: UnknownRule.currentSeason, tint: tint)
+                // My Players on Home; nothing on another club's page.
+                extra()
 
-                // Team News — nice-to-have, so it only appears once
-                // articles have loaded. A failed/empty fetch keeps
-                // `vm.news` empty and the section never renders.
-                if !vm.news.isEmpty {
+                // News holds its place while it loads, so the page below doesn't
+                // jump. A failed/empty fetch leaves no section.
+                if !vm.news.isEmpty || !vm.newsAnswered {
                     TeamNewsSection(
                         teamArticles:   vm.news,
                         leagueArticles: vm.leagueNews,
@@ -248,6 +248,16 @@ struct TeamPageLayout<Extra: View>: View {
                     )
                     .homeColumn(.right)
                 }
+
+                // Roster / Injury / History — three nav entries grouped into
+                // one card. The injury row is omitted when there are none.
+                TeamToolsCard(
+                    tint:        tint,
+                    injuryCount: vm.injuredPlayers.count,
+                    onRoster:    { showingRosterSheet = true },
+                    onInjuries:  { showingInjurySheet = true },
+                    onHistory:   { showingHistorySheet = true },
+                )
 
                 TeamLeadersSection(
                     leaders:     vm.teamLeaders,
@@ -261,17 +271,9 @@ struct TeamPageLayout<Extra: View>: View {
                 )
                 .homeColumn(.right)
 
-                // Roster / Injury / History — three nav entries grouped into
-                // one card. The injury row is omitted when there are none.
-                TeamToolsCard(
-                    tint:        tint,
-                    injuryCount: vm.injuredPlayers.count,
-                    onRoster:    { showingRosterSheet = true },
-                    onInjuries:  { showingInjurySheet = true },
-                    onHistory:   { showingHistorySheet = true },
-                )
-
-                extra()
+                // Season Stats: the club's totals with MLB ranks. Left column on
+                // a wide window.
+                SeasonStatsCard(bdlTeamId: entry.bdlTeamId, season: UnknownRule.currentSeason, tint: tint)
             }
             .padding(.top, 12)
             .padding(.bottom, 16)
@@ -313,13 +315,11 @@ struct TeamPageLayout<Extra: View>: View {
         case .team:
             guard let lahmanCode = bdlToLahmanTeamId[entry.bdlTeamId] else { return }
             path.wrappedValue.append(
-                TeamNewsDestination(scope: .team, lahmanCode: lahmanCode, teamName: entry.fullName,
-                                    tintCode: entry.lahmanCode)
+                TeamNewsDestination(scope: .team, lahmanCode: lahmanCode, teamName: entry.fullName)
             )
         case .league:
             path.wrappedValue.append(
-                TeamNewsDestination(scope: .league, lahmanCode: nil, teamName: nil,
-                                    tintCode: entry.lahmanCode)
+                TeamNewsDestination(scope: .league, lahmanCode: nil, teamName: nil)
             )
         }
     }
@@ -457,13 +457,14 @@ struct TeamPageLifecycle: ViewModifier {
             .task(id: bdlTeamId) {
                 guard let bdlId = bdlTeamId else { return }
                 if !reloadsOnReturn && vm.didLoad { return }
+                // News sits near the top of the page, so it doesn't wait its turn.
+                async let news: Void = vm.loadAllNews(bdlTeamId: bdlId)
                 await vm.load(bdlTeamId: bdlId)
                 await vm.loadInjuries(bdlTeamId: bdlId)
                 await vm.loadTeamLeaders(bdlTeamId: bdlId)
                 await vm.loadRoster(bdlTeamId: bdlId)
                 await vm.loadTeamHistory(bdlTeamId: bdlId)
-                await vm.loadNews(bdlTeamId: bdlId)
-                await vm.loadLeagueNews()
+                await news
             }
             // Hold the SHARED LiveGameStore list loop while the tab is visible,
             // gated by shouldPoll(owningTab). Refcounted by `listSubscriberID`
@@ -649,6 +650,9 @@ private struct TeamHeroCard: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The round badges grow with the letter or symbol inside them.
+    @ScaledMetric(relativeTo: .caption) private var badgeSize: CGFloat = 26
 
     private var teamColor: Color {
         TeamColors.color(for: entry.lahmanCode) ?? Color.accentColor
@@ -1043,27 +1047,34 @@ private struct TeamHeroCard: View {
     private var lastGameRow: some View {
         if let last = lastGame {
             let didWin = HomeGameUtils.favoriteWon(game: last, favoriteBDLId: entry.bdlTeamId)
-            Button { onTapStripGame(last) } label: { HStack(spacing: 10) {
-                resultBadge(text: didWin ? "W" : "L", color: didWin ? .green : .red)
-                Text(HomeGameUtils.lastGameLine(game: last, favoriteBDLId: entry.bdlTeamId))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text(HomeGameUtils.shortRelativeDate(game: last))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    // A different failure from the pills above, needing a
-                    // different fix. This trailing date is the flexible end of
-                    // the row, so at AX5 it is squeezed until "Yesterday"
-                    // hyphenates to "Yester- / day". Given its natural width it
-                    // stays whole and the matchup line — which has real word
-                    // breaks — wraps instead, which is legible.
-                    .fixedSize(horizontal: true, vertical: false)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.tertiary)
+            let line = Text(HomeGameUtils.lastGameLine(game: last, favoriteBDLId: entry.bdlTeamId))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            let date = Text(HomeGameUtils.shortRelativeDate(game: last))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button { onTapStripGame(last) } label: {
+                HStack(spacing: 10) {
+                    resultBadge(text: didWin ? "W" : "L", color: didWin ? .green : .red)
+                    // The date goes under the score when one line can't hold both.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            line.fixedSize()
+                            Spacer(minLength: 0)
+                            date.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            line
+                            date
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .accessibilityHint("Opens the box score")
         } else {
@@ -1086,7 +1097,7 @@ private struct TeamHeroCard: View {
                 Image(systemName: nextIsLive ? "dot.radiowaves.left.and.right" : "calendar")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(nextIsLive ? .red : teamTextColor)
-                    .frame(width: 26, height: 26)
+                    .frame(width: badgeSize, height: badgeSize)
                     .background(
                         Circle().fill(
                             (nextIsLive ? Color.red : teamTextColor).opacity(0.12)
@@ -1096,7 +1107,7 @@ private struct TeamHeroCard: View {
                                                 isOver: !nextIsLive && next.phase == .live))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 Spacer()
             }
         } else {
@@ -1113,7 +1124,7 @@ private struct TeamHeroCard: View {
             Image(systemName: result.state == .champion ? "trophy.fill" : "flag.checkered")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(teamTextColor)
-                .frame(width: 26, height: 26)
+                .frame(width: badgeSize, height: badgeSize)
                 .background(Circle().fill(teamTextColor.opacity(0.12)))
             Text(HomeGameUtils.seasonResultLine(result))
                 .font(.subheadline.weight(.semibold))
@@ -1186,7 +1197,7 @@ private struct TeamHeroCard: View {
         Text(text)
             .font(.caption.weight(.bold))
             .foregroundStyle(.white)
-            .frame(width: 26, height: 26)
+            .frame(width: badgeSize, height: badgeSize)
             .background(Circle().fill(color))
     }
 }
@@ -1797,6 +1808,8 @@ private struct TeamToolsCard: View {
 
 private struct FavoritePlayersSection: View {
     let favorites: [FavoritePlayerDisplay]
+    /// Nobody added yet, as opposed to added and not loaded.
+    let noneChosen: Bool
     let isLoading: Bool
     @Binding var isEditing: Bool
     let tint: Color
@@ -1804,26 +1817,39 @@ private struct FavoritePlayersSection: View {
     let onRemove: (Int) -> Void
     let onTapPlayer: (PlayerSearchResult) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HomeSectionHeader(title: "My Players", tint: tint) {
                 trailingControl
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    if isLoading && favorites.isEmpty {
-                        ForEach(0..<3, id: \.self) { _ in
-                            FavoritePlayerTile.placeholder
-                        }
-                    }
-                    ForEach(favorites) { fav in
-                        favoriteCard(fav)
-                    }
-                    AddFavoriteTile(onAdd: onAdd)
-                }
-                .padding(.horizontal, 16)
+            if noneChosen {
+                AddFirstFavoriteRow(tint: tint, onAdd: onAdd)
+            } else {
+                tiles
             }
         }
+    }
+
+    private var tiles: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                if isLoading && favorites.isEmpty {
+                    ForEach(0..<3, id: \.self) { _ in
+                        FavoritePlayerTile.placeholder
+                    }
+                }
+                ForEach(favorites) { fav in
+                    favoriteCard(fav)
+                }
+                AddFavoriteTile(onAdd: onAdd)
+            }
+            .fixedSize(horizontal: false, vertical: true)   // every tile as tall as the tallest
+            .padding(.horizontal, 16)
+        }
+        .scrollClipDisabled()       // the scroll view would cut the shadows off square...
+        .mask(Rectangle().padding(.vertical, -14))      // ...but keep to this column on a wide window
     }
 
     @ViewBuilder
@@ -1835,6 +1861,7 @@ private struct FavoritePlayersSection: View {
                 }
             }
             .font(.subheadline.weight(.semibold))
+            .foregroundStyle(tint.readableTeamText(dark: colorScheme == .dark))
         }
     }
 
@@ -1861,37 +1888,45 @@ private struct FavoritePlayerTile: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    // RECLAIMED — but this tile is the one place where deleting the frame is
-    // NOT enough on its own. Unlike the list rows and the shelf card, the tile
-    // is pinned to a fixed 132×156, so dropping the 50pt disc would leave the
-    // space behind as a hole rather than closing it. The frame comes down to
-    // match (see below), which keeps the carousel tight instead of airy.
     var body: some View {
         ZStack(alignment: .topLeading) {
             VStack(spacing: 6) {
                 Text(displayName)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
                 Text(positionLine)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text(fav.statLine)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.top, 2)
+                HStack(spacing: 10) {
+                    ForEach(fav.stats, id: \.label) { stat in
+                        VStack(spacing: 1) {
+                            Text(stat.label)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(stat.value)
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                        .lineLimit(1)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.top, 2)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 8)
-            .frame(width: 132, height: 104)
+            .modifier(FavoriteTileFrame())
             // Solid tile + a VERY faint team wash, matching the game-strip
             // tiles — crisp white/dark with just a hint of team color.
             .background(
                 teamWashBackground(
                     tint: tint, cornerRadius: 14, isDark: colorScheme == .dark, faint: true,
                 ).shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+            )
+            // The faint wash alone is black on black in dark mode.
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(tint.opacity(0.25), lineWidth: 1)
             )
 
             if showRemoveBadge {
@@ -1919,7 +1954,7 @@ private struct FavoritePlayerTile: View {
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 8)
-        .frame(width: 132, height: 104)
+        .modifier(FavoriteTileFrame())
         // Solid tile — matches the live tile so the skeleton shape lines
         // up exactly while data is loading.
         .background(
@@ -1949,6 +1984,57 @@ private struct FavoritePlayerTile: View {
     }
 }
 
+/// A tile is at least this size and grows with its text, so nothing is cut off
+/// at the largest text sizes.
+private struct FavoriteTileFrame: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 132, minHeight: 104, maxHeight: .infinity)
+    }
+}
+
+/// My Players before anyone is added: one short row, since the section sits
+/// near the top of Home.
+private struct AddFirstFavoriteRow: View {
+    let tint: Color
+    let onAdd: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: onAdd) {
+            HStack(spacing: 12) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(tint.readableTeamText(dark: colorScheme == .dark))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Add a Player")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text("Keep your favorites' season stats here")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(
+                teamWashBackground(tint: tint, cornerRadius: 18, isDark: colorScheme == .dark)
+                    .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(tint.opacity(0.25), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+}
+
 private struct AddFavoriteTile: View {
     let onAdd: () -> Void
 
@@ -1962,7 +2048,7 @@ private struct AddFavoriteTile: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
             }
-            .frame(width: 132, height: 104)
+            .modifier(FavoriteTileFrame())
             // Solid tile — matches the player tiles. The dashed accent
             // stroke on top is the unique signal.
             .background(
@@ -1983,10 +2069,10 @@ private struct AddFavoriteTile: View {
 
 // MARK: - Team News Section
 
-/// Horizontal carousel of the favorite team's latest news, placed between the
-/// team hero card and the Team Leaders section. The caller only renders this
-/// when `articles` is non-empty, so loading / empty / error all resolve to
-/// "section absent".
+/// The team's (or the league's) latest headlines, three of them, in one card.
+/// The app shows no article photos, so there is no picture area. The caller
+/// only renders this while loading or with articles, so an empty or failed
+/// answer resolves to "section absent".
 private struct TeamNewsSection: View {
     let teamArticles: [NewsArticle]
     let leagueArticles: [NewsArticle]
@@ -1994,171 +2080,103 @@ private struct TeamNewsSection: View {
     let onTapArticle: (NewsArticle) -> Void
     let onSeeAll: (NewsScope) -> Void
 
-    /// Persisted across launches so the carousel reopens on the last-used feed.
+    /// Persisted across launches so the card reopens on the last-used feed.
     @AppStorage("newsScope") private var scope: NewsScope = .team
     @Environment(\.colorScheme) private var colorScheme
 
-    /// Articles for the active scope. Falls back to team if league was chosen
-    /// but isn't loaded (e.g. the league fetch failed), so the carousel is
-    /// never empty while team news exists.
-    private var articles: [NewsArticle] {
-        scope == .league && !leagueArticles.isEmpty ? leagueArticles : teamArticles
+    /// The feed on screen: the chosen one, or the team's when league was chosen
+    /// but isn't loaded (e.g. the league fetch failed).
+    private var shownScope: NewsScope {
+        scope == .league && !leagueArticles.isEmpty ? .league : .team
     }
 
-    /// Team-mode is visually identical to today; badges only in league mode.
-    private var showsTeamBadge: Bool { scope == .league }
+    private var articles: [NewsArticle] {
+        Array((shownScope == .league ? leagueArticles : teamArticles).prefix(3))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Same header chrome as Team Leaders (capsule accent + title).
-            // "See all" pushes the full news list for the current scope; styled
-            // like the active "See All Stats" link (team tint, dark-brightened).
-            HomeSectionHeader(title: "Team News", tint: tint) {
-                Button { onSeeAll(scope) } label: {
+        VStack(alignment: .leading, spacing: 12) {
+            HomeSectionHeader(title: "News", tint: tint) {
+                Button { onSeeAll(shownScope) } label: {
                     HStack(spacing: 3) {
-                        Text("See all")
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.bold))
+                        Text("See All")
+                        Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint.readableTeamText(dark: colorScheme == .dark))
                 }
             }
-
-            // Team / League toggle — only once the league feed is available.
-            // Constrained width so the two-option control doesn't span the
-            // full screen; leading-aligned under the header.
-            if !leagueArticles.isEmpty {
-                Picker("News scope", selection: $scope) {
-                    Text("Team").tag(NewsScope.team)
-                    Text("League").tag(NewsScope.league)
+            VStack(alignment: .leading, spacing: 0) {
+                if !leagueArticles.isEmpty || teamArticles.isEmpty {
+                    Picker("News scope", selection: $scope) {
+                        Text("Team").tag(NewsScope.team)
+                        Text("League").tag(NewsScope.league)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.bottom, 6)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 200)
-                .padding(.horizontal, 16)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(articles) { article in
-                        Button { onTapArticle(article) } label: {
-                            NewsCard(article: article, tint: tint, showsTeamBadge: showsTeamBadge)
+                if teamArticles.isEmpty {      // still loading: the caller drops an empty answer
+                    ForEach(0..<3, id: \.self) { _ in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("A headline about this long, more or less").font(.subheadline.weight(.medium))
+                            Text("MLB.com · 1d ago").font(.caption)
                         }
-                        .buttonStyle(.plain)
+                        .redacted(reason: .placeholder)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 10)
+                        .accessibilityHidden(true)
                     }
                 }
-                .padding(.horizontal, 16)
+                ForEach(Array((teamArticles.isEmpty ? [] : articles).enumerated()), id: \.element.id) { i, article in
+                    Button { onTapArticle(article) } label: {
+                        NewsHeadlineRow(article: article, showsTeamBadge: shownScope == .league)
+                    }
+                    .buttonStyle(.plain)
+                    if i < articles.count - 1 { Divider().opacity(0.3) }
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 6)
+            .background(
+                teamWashBackground(tint: tint, cornerRadius: 18, isDark: colorScheme == .dark)
+                    .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(tint.opacity(0.25), lineWidth: 1))
+            .padding(.horizontal, 16)
         }
     }
 }
 
-/// One news tile — image (16:9) with a source badge, headline (2 lines), and
-/// a relative timestamp. Full-bleed image clipped to the card's rounded
-/// corners; solid card surface + the app's standard shadow.
-private struct NewsCard: View {
+/// One article: the full headline, then "MLB.com · 2h ago". Home's News card and
+/// the full news list both use it. League news adds the article's team badge.
+struct NewsHeadlineRow: View {
     let article: NewsArticle
-    let tint: Color
-    /// League mode adds a team badge (bottom-right) and derives the image
-    /// fallback tint from the article's own team instead of the favorite.
     let showsTeamBadge: Bool
 
-    private static let cardWidth: CGFloat = 250
-    private static let imageHeight: CGFloat = cardWidth * 9 / 16   // 16:9
-
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
+    private static let relative: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .abbreviated   // "2h ago", "3d ago"
         return f
     }()
 
-    /// Per-article team tint in league mode; favorite-team tint otherwise.
-    private var effectiveTint: Color {
-        showsTeamBadge ? (TeamColors.color(for: article.teamCode) ?? .accentColor) : tint
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            image
-                .frame(width: Self.cardWidth, height: Self.imageHeight)
-                .clipped()
-                .overlay(alignment: .bottomLeading) { sourceBadge }
-                .overlay(alignment: .bottomTrailing) {
-                    if showsTeamBadge {
-                        NewsTeamBadge(teamCode: article.teamCode)
-                            .padding(8)
-                    }
-                }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(article.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)   // uniform card height
-                    .multilineTextAlignment(.leading)
-                Text(Self.relativeFormatter.localizedString(
-                    for: article.publishedAt, relativeTo: Date()))
+        VStack(alignment: .leading, spacing: 4) {
+            Text(article.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+            HStack(spacing: 6) {
+                if showsTeamBadge { NewsTeamBadge(teamCode: article.teamCode) }
+                Text("\(article.sourceName) · \(Self.relative.localizedString(for: article.publishedAt, relativeTo: Date()))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .padding(12)
-            .frame(width: Self.cardWidth, alignment: .leading)
         }
-        .frame(width: Self.cardWidth)
-        .background(Color(.systemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.systemBackground)).shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3))
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    // MARK: Image + fallbacks
-
-    @ViewBuilder
-    private var image: some View {
-        if let urlStr = article.imageUrl, let url = URL(string: urlStr) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable().scaledToFill()
-                case .empty:
-                    placeholder                 // loading: neutral gray
-                case .failure:
-                    fallback                    // broken/unreachable: team block
-                @unknown default:
-                    fallback
-                }
-            }
-        } else {
-            fallback                            // no image url
-        }
-    }
-
-    /// Neutral loading fill.
-    private var placeholder: some View {
-        Rectangle().fill(Color(.secondarySystemFill))
-    }
-
-    /// Graceful no-image block — a faint team-tint wash with a newspaper
-    /// glyph, never a broken-image icon.
-    private var fallback: some View {
-        ZStack {
-            Rectangle().fill(effectiveTint.opacity(0.18))
-            Image(systemName: "newspaper.fill")
-                .font(.title)
-                .foregroundStyle(effectiveTint.opacity(0.55))
-        }
-    }
-
-    /// "MLB.com" badge — semi-opaque light pill + dark text, legible over
-    /// any photo in both light and dark mode.
-    private var sourceBadge: some View {
-        Text(article.sourceName)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.black)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.white.opacity(0.82), in: Capsule())
-            .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 }
 

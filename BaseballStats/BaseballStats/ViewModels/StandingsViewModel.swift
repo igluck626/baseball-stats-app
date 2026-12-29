@@ -174,6 +174,10 @@ final class StandingsViewModel: ObservableObject {
         }
         if !quiet { isLoading = false }
         // After the table, so a slow answer only delays the shading.
+        if year < Self.currentYear, postseasonYears.isEmpty {
+            postseasonYears = (try? await api.getPostseasonAvailable().years) ?? []
+        }
+        guard year == selectedYear else { return }
         if postseasonTeams == nil {
             let playedOn = await Self.postseasonTeams(year: year, api: api)
             guard year == selectedYear else { return }
@@ -186,6 +190,15 @@ final class StandingsViewModel: ObservableObject {
         // entry, pull to refresh, and a year change; without it, this is the
         // 90-second `periodicRefresh` tick.
         await loadTodayAdjustments(commitOrder: commitOrder)
+    }
+
+    /// Every year with a postseason to show, newest first; empty until known.
+    @Published private(set) var postseasonYears: [Int] = []
+
+    /// Whether the shown year gets a link to its bracket: a past season that had
+    /// a postseason (none in 1904 or 1994). The current one's is this tab's own.
+    var showsBracketLink: Bool {
+        selectedYear < Self.currentYear && postseasonYears.contains(selectedYear)
     }
 
     /// The first season with wild cards in the standings.

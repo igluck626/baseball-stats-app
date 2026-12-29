@@ -3,7 +3,7 @@
 //  BaseballStats
 //
 //  Playoff History — a by-year postseason bracket, reached from Search →
-//  Baseball History. Phase 2a renders ONLY the modern (1995+) DS → LCS → WS
+//  Baseball History, or from a past year's standings. Phase 2a renders ONLY the modern (1995+) DS → LCS → WS
 //  bracket; other eras show a graceful "coming soon" placeholder (the era
 //  branch lives in `resolvePostseasonBracket`).
 //
@@ -47,7 +47,20 @@ final class PostseasonBracketViewModel: ObservableObject {
 
     private let api: APIClient
 
-    init(api: APIClient = .shared) { self.api = api }
+    /// The year asked for (from that year's standings): opens on its bracket.
+    /// nil opens on the champions list, as from Search.
+    private let openingYear: Int?
+
+    init(openingYear: Int? = nil, api: APIClient = .shared) {
+        self.openingYear = openingYear
+        self.api = api
+        if openingYear != nil { mode = .bracket }
+    }
+
+    /// The year to open on: the one asked for if it had a postseason, else the newest.
+    static func firstYear(openingYear: Int?, years: [Int]) -> Int? {
+        openingYear.flatMap { years.contains($0) ? $0 : nil } ?? years.first
+    }
 
     /// Fetch all World Series champions once (List mode).
     func loadChampions() async {
@@ -66,17 +79,17 @@ final class PostseasonBracketViewModel: ObservableObject {
         mode = .bracket
     }
 
-    /// Load the year list once; default to the most recent year.
+    /// Load the year list once and pick the year to open on.
     func loadAvailable() async {
         availabilityState = .loading
         do {
             let response = try await api.getPostseasonAvailable()
             years = response.years
-            guard let newest = years.first else {
+            guard let first = Self.firstYear(openingYear: openingYear, years: years) else {
                 availabilityState = .failed("No postseason data is available.")
                 return
             }
-            selectedYear = newest
+            selectedYear = first
             availabilityState = .loaded
         } catch {
             availabilityState = .failed(error.localizedDescription)
@@ -102,12 +115,18 @@ final class PostseasonBracketViewModel: ObservableObject {
     }
 }
 
-/// Marker value pushed onto Search's navigation path to show the bracket.
-/// Codable so the path can be saved with the scene.
-struct PostseasonBracketDestination: Hashable, Codable {}
+/// Pushed to show Playoff History: `year`'s bracket, or the champions list when
+/// nil. Codable so the path can be saved with the scene.
+struct PostseasonBracketDestination: Hashable, Codable {
+    var year: Int? = nil
+}
 
 struct PostseasonBracketView: View {
-    @StateObject private var vm = PostseasonBracketViewModel()
+    @StateObject private var vm: PostseasonBracketViewModel
+
+    init(openingYear: Int? = nil) {
+        _vm = StateObject(wrappedValue: PostseasonBracketViewModel(openingYear: openingYear))
+    }
 
     var body: some View {
         ZStack {

@@ -159,7 +159,7 @@ final class SceneStateFlipUITests: XCTestCase {
 
         // Home: the team's news list.
         tab(app, "Home").tap()
-        let seeAll = app.buttons["See all"].firstMatch
+        let seeAll = app.buttons["See All"].firstMatch
         XCTAssertTrue(seeAll.waitForExistence(timeout: 20), "no news section on Home")
         for _ in 0..<8 where !seeAll.isHittable { app.swipeUp() }
         seeAll.tap()

@@ -47,6 +47,12 @@ struct LiveBracket: Codable, Hashable {
         }
         return series.flatMap { $0.games }.compactMap { $0.startDate }.min()
     }
+
+    /// When the World Series ended: the start of its last game. nil until it's over.
+    var worldSeriesEnd: Date? {
+        guard let ws = worldSeries?.series, ws.isOver else { return nil }
+        return ws.games.filter { $0.homeRuns != nil && $0.awayRuns != nil }.compactMap { $0.startDate }.max()
+    }
 }
 
 struct LiveBracketLeague: Codable, Hashable {

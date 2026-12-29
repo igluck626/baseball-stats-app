@@ -81,6 +81,24 @@ struct MLBTeamCatalog {
         return out.sorted { $0.fullName < $1.fullName }
     }()
 
+    /// Nicknames that don't start a word of the club's name.
+    private static let nicknames = ["ARI": ["dbacks"], "ATH": ["as"], "NYY": ["yanks"], "STL": ["cards"]]
+
+    /// The clubs a search means: the start of any word of the name ("dodg",
+    /// "red sox", "new york"), the exact abbreviation ("LAD"), or a nickname.
+    /// Two letters match only an abbreviation, or every "Al…" would bring clubs up.
+    static func matching(_ query: String) -> [Entry] {
+        func plain(_ s: String) -> String {
+            s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+        }
+        let q = plain(query).trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return [] }
+        return all.filter { e in
+            if e.abbreviation.lowercased() == q || nicknames[e.abbreviation]?.contains(q) == true { return true }
+            return q.count >= 3 && (" " + plain(e.fullName)).contains(" " + q)
+        }
+    }
+
     static func entry(forBDLId bdlId: Int) -> Entry? {
         all.first { $0.bdlTeamId == bdlId }
     }

@@ -140,13 +140,15 @@ struct StackDestinations: ViewModifier {
             .navigationDestination(for: TeamDestination.self) { team in
                 TeamPageView(bdlTeamId: team.bdlTeamId, context: context)
             }
+            // A year's playoff bracket, from Search or that year's standings.
+            .navigationDestination(for: PostseasonBracketDestination.self) { dest in
+                PostseasonBracketView(openingYear: dest.year)
+            }
             .navigationDestination(for: TeamNewsDestination.self) { dest in
                 TeamNewsListView(
                     scope:      dest.scope,
                     lahmanCode: dest.lahmanCode,
                     teamName:   dest.teamName,
-                    tint:       (dest.tintCode ?? dest.lahmanCode).flatMap { TeamColors.color(for: $0) }
-                                    ?? .accentColor,
                 )
             }
     }

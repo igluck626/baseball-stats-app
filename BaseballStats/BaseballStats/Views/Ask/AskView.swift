@@ -410,7 +410,7 @@ struct AskExchangeCard: View {
 // MARK: - Entry point
 
 /// The Ask entry point: a navigation-bar button on Home and Scores, labelled
-/// "Ask a question" for VoiceOver. It reads the window's store from the
+/// "Ask a question" for VoiceOver. Search has a card for it instead. It reads the window's store from the
 /// environment, which both tab roots have (`ContentView` injects `SceneState`).
 struct AskNavButton: View {
     @EnvironmentObject private var scene: SceneState

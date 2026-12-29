@@ -24,6 +24,7 @@ struct SearchView: View {
     /// — see `StackDestinations`.
     @EnvironmentObject private var navigation: AppNavigation
     @EnvironmentObject private var liveStore: LiveGameStore
+    @EnvironmentObject private var scene: SceneState
     /// player_id being resolved from a heat-card tap (drives the card's
     /// inline spinner and guards against double-taps).
     @State private var resolvingHeatId: Int?
@@ -45,13 +46,10 @@ struct SearchView: View {
             .navigationDestination(for: AwardVotingBrowserDestination.self) { _ in
                 AwardVotingBrowserView()
             }
-            .navigationDestination(for: PostseasonBracketDestination.self) { _ in
-                PostseasonBracketView()
-            }
             .searchable(
                 text: $viewModel.searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search players"
+                prompt: "Search players and teams"
             )
             .textInputAutocapitalization(.words)
             .autocorrectionDisabled()
@@ -88,7 +86,10 @@ struct SearchView: View {
     @ViewBuilder
     private var content: some View {
         let trimmed = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if viewModel.isLoading && viewModel.results.isEmpty {
+        let teams = MLBTeamCatalog.matching(trimmed)
+        if !teams.isEmpty {
+            resultsList(teams: teams)
+        } else if viewModel.isLoading && viewModel.results.isEmpty {
             loadingState
         } else if let message = viewModel.errorMessage, viewModel.results.isEmpty {
             errorState(message)
@@ -101,7 +102,7 @@ struct SearchView: View {
             // Query is at-or-above the fetch floor but matched nothing.
             ContentUnavailableView.search(text: trimmed)
         } else {
-            resultsList
+            resultsList(teams: [])
         }
     }
 
@@ -124,21 +125,51 @@ struct SearchView: View {
         }
     }
 
-    private var resultsList: some View {
-        List(viewModel.results) { player in
-            // Hidden NavigationLink behind the row so we keep the row's
-            // custom chevron/look without the system disclosure indicator
-            // a visible NavigationLink would add inside a List.
-            ZStack {
-                NavigationLink(value: player) { EmptyView() }
-                    .opacity(0)
-                PlayerSearchResultRow(player: player)
+    /// Clubs first when the search names one, then the players.
+    private func resultsList(teams: [MLBTeamCatalog.Entry]) -> some View {
+        List {
+            if !teams.isEmpty {
+                Section("Teams") {
+                    ForEach(teams) { team in
+                        resultLink(TeamDestination(bdlTeamId: team.bdlTeamId)) { TeamResultRow(team: team) }
+                    }
+                }
             }
-            .listRowSeparatorTint(Color(.systemGray4))
+            if !viewModel.results.isEmpty {
+                Section {
+                    ForEach(viewModel.results) { player in
+                        resultLink(player) { PlayerSearchResultRow(player: player) }
+                    }
+                } header: {
+                    if !teams.isEmpty { Text("Players") }
+                }
+            } else if viewModel.isLoading {
+                Section("Players") { ProgressView().frame(maxWidth: .infinity) }
+            } else if viewModel.errorMessage != nil {
+                Section("Players") {
+                    HStack {
+                        Text("Couldn't search").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Try Again") { Task { await viewModel.search() } }
+                    }
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .readableListWidth()
+    }
+
+    /// Hidden NavigationLink behind the row so we keep the row's custom
+    /// chevron/look without the system disclosure indicator a visible
+    /// NavigationLink would add inside a List.
+    private func resultLink(_ value: some Hashable & Codable, @ViewBuilder row: () -> some View) -> some View {
+        ZStack {
+            NavigationLink(value: value) { EmptyView() }
+                .opacity(0)
+            row()
+        }
+        .listRowSeparatorTint(Color(.systemGray4))
     }
 
     // MARK: - Browse landing
@@ -147,7 +178,10 @@ struct SearchView: View {
     private var browseLanding: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                compareEntryCard
+                VStack(spacing: 12) {
+                    askEntryCard
+                    compareEntryCard
+                }
 
                 if viewModel.hasHeat {
                     heatSection(
@@ -202,55 +236,41 @@ struct SearchView: View {
         }
     }
 
-    /// Pushes the award-voting picker (same row chrome as `compareEntryCard`).
-    /// The picker then presents the existing `AwardVotingView` breakdown as a
-    /// sheet, so the breakdown has a clean pushed parent (no sheet-over-sheet).
+    /// Pushes the award-voting picker, which presents the `AwardVotingView`
+    /// breakdown as a sheet, so the breakdown has a clean pushed parent.
     private var awardVotingEntryCard: some View {
-        Button {
+        entryCard(icon: "trophy.fill", title: "Award Voting",
+                  caption: "MVP, Cy Young, Rookie of the Year by season") {
             stack.path.append(AwardVotingBrowserDestination())
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "trophy.fill")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Award Voting")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text("MVP, Cy Young, Rookie of the Year by season")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(14)
-            .background(SearchCardBackground())
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
     }
 
-    /// Pushes the by-year playoff bracket. Same row chrome as the Award Voting
-    /// entry.
+    /// Pushes the by-year playoff bracket.
     private var playoffHistoryEntryCard: some View {
-        Button {
+        entryCard(icon: "trophy.circle.fill", title: "Playoff History",
+                  caption: "Postseason brackets by year") {
             stack.path.append(PostseasonBracketDestination())
-        } label: {
+        }
+    }
+
+    /// One entry on the landing: icon, title, caption, chevron.
+    private func entryCard(icon: String, title: String, caption: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: "trophy.circle.fill")
+                Image(systemName: icon)
                     .font(.title2)
                     .foregroundStyle(.tint)
+                    .frame(minWidth: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Playoff History")
+                    Text(title)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text("Postseason brackets by year")
+                    Text(caption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                .multilineTextAlignment(.leading)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -332,35 +352,21 @@ struct SearchView: View {
         .buttonStyle(.plain)
     }
 
-    /// Discovery entry point for the Player Comparison feature — opens an
-    /// empty comparison the user fills in from scratch. Lives at the top
-    /// of the idle browse landing so it's visible before any search.
-    private var compareEntryCard: some View {
-        Button {
-            showingCompare = true
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "person.2.crop.square.stack.fill")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Compare Players")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text("Stack 2–4 players side by side")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(14)
-            .background(SearchCardBackground())
+    /// Opens Ask, as the sparkle button on Home and Scores does.
+    private var askEntryCard: some View {
+        entryCard(icon: "sparkles", title: "Ask a Question",
+                  caption: "Type a stats question in your own words") {
+            scene.ask.presented = true
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
+    }
+
+    /// Discovery entry point for the Player Comparison feature — opens an
+    /// empty comparison the user fills in from scratch.
+    private var compareEntryCard: some View {
+        entryCard(icon: "person.2.crop.square.stack.fill", title: "Compare Players",
+                  caption: "Stack 2–4 players side by side") {
+            showingCompare = true
+        }
     }
 
     private func browseShelf(
@@ -402,6 +408,32 @@ struct SearchView: View {
                 .scrollClipDisabled()       // the scroll view would cut the shadows off square
             }
         }
+    }
+}
+
+// MARK: - TeamResultRow
+
+/// A club in the results: its colour, name and abbreviation.
+private struct TeamResultRow: View {
+    let team: MLBTeamCatalog.Entry
+
+    var body: some View {
+        HStack(spacing: 12) {
+            TeamColorSwatch(code: team.lahmanCode, height: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(team.fullName)
+                    .font(.title3.weight(.semibold))
+                Text(team.abbreviation)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 }
 

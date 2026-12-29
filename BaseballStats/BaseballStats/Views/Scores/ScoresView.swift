@@ -618,6 +618,8 @@ struct ScoresView: View {
     @SceneStorage("scene.scores.path") private var storedPath: Data?
     @SceneStorage("scene.scores.launchID") private var storedLaunch: String?
     @State private var showingDatePicker = false
+    /// When the last World Series ended, for the offseason's way back to games.
+    @State private var lastGame: Date?
     /// What the picker is currently showing, BEFORE the user commits it.
     /// Seeded from `vm.selectedDate` each time the sheet opens.
     @State private var draftDate = Date()
@@ -707,7 +709,11 @@ struct ScoresView: View {
         .task {
             if navigation.shouldPoll(on: .scores) { liveStore.subscribeList(owner: listSubscriberID) }
         }
-        .task { await countdownStore.load() }
+        .task {
+            await countdownStore.load()
+            guard lastGame == nil, let c = countdownStore.countdown, c.isActive, let next = c.season else { return }
+            lastGame = try? await APIClient.shared.getPostseasonBracket(season: next - 1).worldSeriesEnd
+        }
         // Fold each fresh /live/games snapshot from the store into `games`
         // (score / inning) — the merge the deleted refreshLive loop used to do,
         // now sourced from the store's shared list instead of a self-fetch.
@@ -954,6 +960,15 @@ struct ScoresView: View {
             Label("No games", systemImage: "calendar")
         } description: {
             Text("No MLB games scheduled for \(ScoresView.cardDateFormatter.string(from: vm.selectedDate)).")
+        } actions: {
+            // Offseason only: the arrows would take weeks of taps to reach a game.
+            if let lastGame, countdownStore.countdown?.isActive == true, vm.selectedDate > lastGame {
+                Button("See the Last World Series Game") {
+                    jumpTo(date: Calendar.current.startOfDay(for: lastGame))
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("scores.lastGame")
+            }
         }
     }
 

@@ -300,6 +300,7 @@ struct StandingsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 tabPicker
+                if viewModel.showsBracketLink { bracketLink }
                 Group {
                     switch stack.league {
                     case .al:
@@ -379,6 +380,34 @@ struct StandingsView: View {
         return team.last_ten_w == nil
             && team.home_w == nil
             && team.away_w == nil
+    }
+
+    /// A past year's bracket, which Playoff History (under Search) also shows.
+    private var bracketLink: some View {
+        Button {
+            stack.path.append(PostseasonBracketDestination(year: viewModel.selectedYear))
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "trophy.fill")
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text("\(String(viewModel.selectedYear)) Postseason")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 3))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("standings.bracketLink")
     }
 
     private var tabPicker: some View {

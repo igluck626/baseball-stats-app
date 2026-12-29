@@ -31,7 +31,7 @@ struct HomeColumnsTests {
         #expect(HomeColumns.contentCap(twoColumns: true) == 1120)
     }
 
-    // hero, news, leaders, tools, favourites — News and Leaders on the right.
+    // Five sections, the second and third on the right.
     private let columns: [HomeColumns.Column] = [.left, .right, .right, .left, .left]
     private let heights: [CGFloat] = [340, 280, 400, 150, 140]
 
@@ -39,7 +39,6 @@ struct HomeColumnsTests {
         let r = HomeColumns.frames(width: 1000, columns: columns) { i, w in
             CGSize(width: w, height: heights[i])
         }
-        // Left: hero, tools, favourites. Right: news, leaders.
         #expect(r.frames[0] == CGRect(x: 0, y: 0, width: 500, height: 340))
         #expect(r.frames[3] == CGRect(x: 0, y: 354, width: 500, height: 150))
         #expect(r.frames[4] == CGRect(x: 0, y: 518, width: 500, height: 140))

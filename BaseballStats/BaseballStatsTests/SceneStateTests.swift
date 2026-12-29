@@ -261,7 +261,9 @@ struct SceneStateTests {
         path.append(try Self.player())
         var bracket = NavigationPath()
         bracket.append(PostseasonBracketDestination())
-        for p in [path, bracket] {
+        var yearBracket = NavigationPath()
+        yearBracket.append(PostseasonBracketDestination(year: 2016))
+        for p in [path, bracket, yearBracket] {
             let data = try #require(SceneRestoration.encode(p))
             let back = try #require(SceneRestoration.path(stored: data, storedLaunch: "run-1", currentLaunch: "run-1"))
             #expect(back.count == p.count)

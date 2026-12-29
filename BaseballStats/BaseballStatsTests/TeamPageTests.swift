@@ -283,7 +283,7 @@ struct TeamLinkTests {
     @Test func aStackWithATeamPageRoundTrips() throws {
         var path = NavigationPath()
         path.append(TeamDestination(bdlTeamId: 14))
-        path.append(TeamNewsDestination(scope: .league, lahmanCode: nil, teamName: nil, tintCode: "LAN"))
+        path.append(TeamNewsDestination(scope: .league, lahmanCode: nil, teamName: nil))
         let data = try #require(SceneRestoration.encode(path))
         let back = try #require(SceneRestoration.path(stored: data, storedLaunch: "run-1", currentLaunch: "run-1"))
         #expect(back.count == 2)
@@ -291,6 +291,6 @@ struct TeamLinkTests {
         let items = try #require(try JSONSerialization.jsonObject(with: data) as? [String])
         #expect(items.contains("BaseballStats.TeamDestination"))
         #expect(items.contains { $0.contains("\"bdlTeamId\":14") })
-        #expect(items.contains { $0.contains("\"tintCode\":\"LAN\"") })
+        #expect(items.contains("BaseballStats.TeamNewsDestination"))
     }
 }

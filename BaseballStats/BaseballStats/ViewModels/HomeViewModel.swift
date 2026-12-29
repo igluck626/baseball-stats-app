@@ -109,6 +109,8 @@ final class HomeViewModel: ObservableObject {
     /// this empty and the Home section hides itself rather than erroring.
     @Published var news: [NewsArticle] = []
     @Published var isLoadingNews: Bool = false
+    /// Whether the news requests have come back for the team shown, with or without news.
+    @Published private(set) var newsAnswered = false
 
     /// League-wide news teaser (team omitted), deduped to collapse the
     /// cross-team syndicated copies the league feed returns. Powers the
@@ -206,7 +208,7 @@ final class HomeViewModel: ObservableObject {
             teamRecord = nil; teamStanding = nil
             teamStreakCode = nil; teamLastTenW = nil; teamLastTenL = nil
             teamLeaders = nil; roster = []; injuredPlayers = []; injuredPlayersResolved = [:]
-            teamHistory = []; teamPostseason = []; teamAwards = []; news = []
+            teamHistory = []; teamPostseason = []; teamAwards = []; news = []; newsAnswered = false
             endedLocally = []
             rosterPhase = .pending; historyPhase = .pending; awardsPhase = .pending
         }
@@ -693,6 +695,14 @@ final class HomeViewModel: ObservableObject {
         isLoadingLeaders = false
     }
 
+    /// Both feeds at once. Until they answer, Home holds the card's place.
+    func loadAllNews(bdlTeamId: Int) async {
+        async let team: Void = loadNews(bdlTeamId: bdlTeamId)
+        async let league: Void = loadLeagueNews()
+        _ = await (team, league)
+        if isShowing(bdlTeamId) { newsAnswered = true }
+    }
+
     /// Fetch the favorite team's latest news. Fail-silent: any error or an
     /// empty result leaves `news` empty so the Home section stays hidden.
     func loadNews(bdlTeamId: Int) async {
@@ -701,7 +711,7 @@ final class HomeViewModel: ObservableObject {
             return
         }
         isLoadingNews = true
-        // Carousel is a top-headlines teaser; the full set is behind "See all"
+        // The card is a top-headlines teaser; the full set is behind "See All"
         // (TeamNewsListView, limit 25).
         let articles = ((try? await api.getNews(team: lahmanCode, limit: 10)) ?? [])
         guard isShowing(bdlTeamId) else { return }
@@ -713,7 +723,7 @@ final class HomeViewModel: ObservableObject {
     /// `loadNews`. The league feed is heavily syndicated — a single wire
     /// story is stored once per team, so the newest ~25 can be 20+ copies of
     /// one article. Pull the endpoint max (50) so dedup leaves enough DISTINCT
-    /// stories to fill the 10-card carousel.
+    /// stories.
     func loadLeagueNews() async {
         let raw = (try? await api.getNews(team: nil, limit: 50)) ?? []
         leagueNews = Array(NewsArticle.deduplicated(raw).prefix(10))
@@ -984,13 +994,13 @@ final class HomeViewModel: ObservableObject {
                     guard let player = (try? await api.getPlayerByMlbId(id)) ?? nil
                     else { return (i, nil) }
                     let isPitcher = Self.deriveIsPitcher(player: player)
-                    let line = await Self.buildStatLine(
+                    let stats = await Self.buildStats(
                         player: player, isPitcher: isPitcher, api: api,
                     )
                     return (i, FavoritePlayerDisplay(
                         player:    player,
                         isPitcher: isPitcher,
-                        statLine:  line,
+                        stats:     stats,
                     ))
                 }
             }
@@ -1016,28 +1026,27 @@ final class HomeViewModel: ObservableObject {
         }
     }
 
-    nonisolated private static func buildStatLine(
+    nonisolated private static func buildStats(
         player: PlayerSearchResult, isPitcher: Bool, api: APIClient,
-    ) async -> String {
+    ) async -> [FavoritePlayerDisplay.Stat] {
         if isPitcher {
             let stats = (try? await api.getPitcherCurrentStats(
                 playerId: player.player_id,
             )) ?? nil
             let s = stats?.standard
-            let era = s?.ERA.map { String(format: "%.2f", $0) } ?? "—"
-            let w   = s?.W.map(String.init) ?? "—"
-            let so  = s?.SO.map(String.init) ?? "—"
-            return "ERA \(era) · W \(w) · SO \(so)"
+            return favoriteStats([("ERA", s?.ERA), ("W", s?.W.map(Double.init)), ("SO", s?.SO.map(Double.init))])
         } else {
             let stats = (try? await api.getPlayerCurrentStats(
                 playerId: player.player_id,
             )) ?? nil
             let s = stats?.standard
-            let avg = s?.BA.map { String(format: "%.3f", $0) } ?? "—"
-            let hr  = s?.HR.map(String.init) ?? "—"
-            let rbi = s?.RBI.map(String.init) ?? "—"
-            return "AVG \(avg) · HR \(hr) · RBI \(rbi)"
+            return favoriteStats([("AVG", s?.BA), ("HR", s?.HR.map(Double.init)), ("RBI", s?.RBI.map(Double.init))])
         }
+    }
+
+    /// Formatted the way every other stat in the app is: ".275", not "0.275".
+    nonisolated static func favoriteStats(_ raw: [(String, Double?)]) -> [FavoritePlayerDisplay.Stat] {
+        raw.map { .init(label: $0.0, value: formatLeaderValue($0.1, stat: $0.0)) }
     }
 }
 
@@ -1074,9 +1083,13 @@ struct TeamLeaders: Hashable {
 struct FavoritePlayerDisplay: Identifiable, Hashable {
     let player: PlayerSearchResult
     let isPitcher: Bool
-    /// Pre-formatted "AVG .305 · HR 12 · RBI 32" or
-    /// "ERA 2.87 · W 5 · SO 64", rendered on the card under the name.
-    let statLine: String
+    /// AVG / HR / RBI for a hitter, ERA / W / SO for a pitcher, formatted.
+    let stats: [Stat]
+
+    struct Stat: Hashable {
+        let label: String
+        let value: String
+    }
     var id: Int { player.player_id }
 }
 

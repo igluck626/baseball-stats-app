@@ -3,12 +3,12 @@
 //  BaseballStats
 //
 //  Home's sections in one column, or two on a wide window: the team on the
-//  left (the hero card, Roster / Injuries / History, My Players), the reading
-//  on the right (Team News, Team Leaders). Decided from the measured width,
+//  left (the hero card, My Players, Roster / Injuries / History, Season Stats), the reading
+//  on the right (News, Team Leaders). Decided from the measured width,
 //  never the device.
 //
 //  `HomeColumns.layout` chooses between SwiftUI's own VStackLayout (one column,
-//  exactly the VStack Home always had, so a phone is unchanged) and
+//  exactly the VStack Home always had) and
 //  `HomeColumnsLayout` (two), through AnyLayout — not an if/else between
 //  stacks. Switching layouts by value keeps every section's identity, so a
 //  resize, a rotation or a fold keeps the scroll position, the leaders'

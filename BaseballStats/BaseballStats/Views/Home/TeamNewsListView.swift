@@ -2,13 +2,13 @@
 //  TeamNewsListView.swift
 //  BaseballStats
 //
-//  The full "See all" news screen for the Home news section. Pushed from that
+//  The full "See All" news screen for the Home news section. Pushed from that
 //  section's header in either scope:
 //    • .team   — the favorite team's full feed ("{Team} News").
 //    • .league — the league-wide feed, deduped, with a per-article team badge
 //                ("League News").
 //  Tapping a row opens the article in the same in-app SafariView reader the
-//  Home carousel uses (which honors the autoReaderMode setting itself).
+//  Home card uses (which honors the autoReaderMode setting itself).
 //
 
 import SwiftUI
@@ -23,13 +23,11 @@ enum NewsScope: String, Hashable, Codable {
 /// Value-based navigation destination for the news list, pushed from any team
 /// page and registered in `StackDestinations`. For `.team` it carries the
 /// team's Lahman code + display name; for `.league` those are nil (the title is
-/// fixed and the badges are derived per-article). `tintCode` is the Lahman code
-/// of the page it was opened from, whose colour the list takes in both scopes.
+/// fixed and the badges are derived per-article).
 struct TeamNewsDestination: Hashable, Codable {
     let scope: NewsScope
     let lahmanCode: String?
     let teamName: String?
-    var tintCode: String? = nil
 }
 
 /// Small team chip — a team-colored capsule with the app's CONVENTIONAL
@@ -55,9 +53,6 @@ struct TeamNewsListView: View {
     let scope: NewsScope
     let lahmanCode: String?
     let teamName: String?
-    /// Favorite-team tint, used for image fallbacks in `.team` scope. In
-    /// `.league` scope each row derives its own tint from the article's team.
-    let tint: Color
 
     @State private var articles: [NewsArticle] = []
     @State private var isLoading = true
@@ -78,7 +73,7 @@ struct TeamNewsListView: View {
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
-            // Reuse the carousel's in-app reader. SafariView reads
+            // Reuse the Home card's in-app reader. SafariView reads
             // autoReaderMode itself; appearanceOverride keeps the sheet in the
             // user's chosen light/dark mode.
             .sheet(item: $selectedArticle) { article in
@@ -99,7 +94,7 @@ struct TeamNewsListView: View {
             LoadFailedView(title: "Couldn't load news") { await load() }
         } else if articles.isEmpty {
             // Reached intentionally, so a brief message is fine here (unlike
-            // the Home carousel, which hides itself when empty).
+            // the Home card, which hides itself when empty).
             VStack(spacing: 8) {
                 Image(systemName: "newspaper")
                     .font(.largeTitle)
@@ -112,10 +107,10 @@ struct TeamNewsListView: View {
         } else {
             List(articles) { article in
                 Button { selectedArticle = article } label: {
-                    TeamNewsRow(article: article, tint: tint, showsTeamBadge: showsTeamBadge)
+                    NewsHeadlineRow(article: article, showsTeamBadge: showsTeamBadge)
                 }
                 .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
             }
             .listStyle(.plain)
         }
@@ -143,96 +138,6 @@ struct TeamNewsListView: View {
             // the cross-team copies, then keep the newest 25 distinct stories.
             let raw = try await APIClient.shared.getNews(team: nil, limit: 50)
             return Array(NewsArticle.deduplicated(raw).prefix(25))
-        }
-    }
-}
-
-/// One compact news row — leading 16:9 thumbnail, headline (2 lines), and a
-/// "{source} · {relative time}" caption. In league scope a team badge sits at
-/// the thumbnail's bottom-right. Mirrors the carousel NewsCard's image
-/// fallbacks (gray while loading; team-tinted newspaper block on missing/failed
-/// image — never a broken-image icon).
-private struct TeamNewsRow: View {
-    let article: NewsArticle
-    let tint: Color
-    let showsTeamBadge: Bool
-
-    private static let thumbWidth: CGFloat = 96
-    private static let thumbHeight: CGFloat = thumbWidth * 9 / 16   // 16:9
-
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated   // "2h ago", "1d ago"
-        return f
-    }()
-
-    /// In league scope, the row tint comes from the article's own team; in
-    /// team scope it's the favorite-team tint passed down.
-    private var effectiveTint: Color {
-        showsTeamBadge ? (TeamColors.color(for: article.teamCode) ?? .accentColor) : tint
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            image
-                .frame(width: Self.thumbWidth, height: Self.thumbHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(alignment: .bottomTrailing) {
-                    if showsTeamBadge {
-                        NewsTeamBadge(teamCode: article.teamCode)
-                            .padding(4)
-                    }
-                }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(article.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Text("\(article.sourceName) · \(Self.relativeFormatter.localizedString(for: article.publishedAt, relativeTo: Date()))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(Rectangle())
-    }
-
-    // MARK: Image + fallbacks (same graceful behavior as the carousel card)
-
-    @ViewBuilder
-    private var image: some View {
-        if let urlStr = article.imageUrl, let url = URL(string: urlStr) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable().scaledToFill()
-                case .empty:
-                    placeholder                 // loading: neutral gray
-                case .failure:
-                    fallback                    // broken/unreachable: team block
-                @unknown default:
-                    fallback
-                }
-            }
-        } else {
-            fallback                            // no image url
-        }
-    }
-
-    /// Neutral loading fill.
-    private var placeholder: some View {
-        Rectangle().fill(Color(.secondarySystemFill))
-    }
-
-    /// Graceful no-image block — faint team-tint wash with a newspaper glyph.
-    private var fallback: some View {
-        ZStack {
-            Rectangle().fill(effectiveTint.opacity(0.18))
-            Image(systemName: "newspaper.fill")
-                .font(.title3)
-                .foregroundStyle(effectiveTint.opacity(0.55))
         }
     }
 }
