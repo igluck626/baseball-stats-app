@@ -97,6 +97,9 @@ struct TeamLeadersSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     if mode.usesYear { yearMenu }
                 }
+                // Two buttons, not one shared capsule: the year is easy to miss
+                // and hit Close instead.
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }
                 }

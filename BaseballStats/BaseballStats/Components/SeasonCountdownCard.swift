@@ -97,7 +97,10 @@ struct SeasonCountdownCard: View {
         .padding(16)
         // One steady reading for VoiceOver — not a number changing every second.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([label, c.countText(), c.dateText].compactMap { $0 }.joined(separator: ", "))
+        // It reads what is drawn: the clock, or the day count at the top two sizes.
+        .accessibilityLabel([label,
+                             dynamicTypeSize >= .accessibility4 ? c.countText() : c.spokenClock() ?? c.countText(),
+                             c.dateText].compactMap { $0 }.joined(separator: ", "))
         .background(background)
         .padding(.horizontal, 16)
     }

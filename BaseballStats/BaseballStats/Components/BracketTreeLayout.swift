@@ -223,6 +223,8 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
         var container: CGFloat = 0
         var content: CGFloat = 0
         var offset: CGFloat = 0
+        /// The safe area on the left, which `offset` leaves out.
+        var leadingInset: CGFloat = 0
         /// The visible height, inside the safe area.
         var height: CGFloat = 0
         /// The bracket is wider than the window, so part of it is off-screen.
@@ -321,13 +323,32 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
         .onScrollGeometryChange(for: HorizontalScroll.self) { geo in
             HorizontalScroll(container: geo.containerSize.width,
                              content: geo.contentSize.width,
-                             offset: geo.contentOffset.x,
+                             offset: geo.contentOffset.x + geo.contentInsets.leading,
+                             leadingInset: geo.contentInsets.leading,
                              height: geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom)
         } action: { _, new in
             scroll = new
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
             vertical.y = y
+        }
+        // The fade at an edge with more beyond it. A mask, so it fades to the
+        // page behind whatever its colour, and hides what runs on past the safe
+        // area (behind a folded iPhone's tab buttons) instead of stopping short.
+        .mask {
+            HStack(spacing: 0) {
+                if fitsWidth && scroll.moreToTheLeft {
+                    LinearGradient(colors: [.black.opacity(0.15), .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 56)
+                }
+                Rectangle()
+                    .ignoresSafeArea(edges: fitsWidth && scroll.moreToTheLeft ? [] : .leading)
+                if scroll.moreToTheRight {
+                    LinearGradient(colors: [.black, .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: fitsWidth ? 56 : 44)
+                }
+            }
+            .ignoresSafeArea(edges: scroll.moreToTheRight ? .vertical : [.vertical, .trailing])
         }
         // WHEN IT DOES NOT FIT, SAY SO — AND OFFER THE WAY. A two-axis canvas cut
         // off at the right edge gave no sign that the Championship and World
@@ -358,55 +379,44 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
 
     private func scrollTo(x: CGFloat) {
         withAnimation(.easeInOut(duration: 0.35)) {
-            position.scrollTo(point: CGPoint(x: max(0, x), y: vertical.y))
+            position.scrollTo(point: CGPoint(x: max(0, x) - scroll.leadingInset, y: vertical.y))
         }
     }
 }
 
-/// A fade and a round arrow button at an edge of a canvas that scrolls
-/// sideways: the arrow scrolls to that end, and only the arrow takes touches,
-/// so the canvas still scrolls under the fade.
+/// A round arrow button at an edge of a canvas that scrolls sideways: it
+/// scrolls to that end, and only the arrow takes touches. The fade beside it is
+/// the canvas's own mask.
 private struct ScrollEdgeButton: View {
     let edge: HorizontalEdge
     let action: () -> Void
 
     var body: some View {
         let trailing = edge == .trailing
-        ZStack(alignment: trailing ? .trailing : .leading) {
-            LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground).opacity(0.85)],
-                           startPoint: trailing ? .leading : .trailing, endPoint: trailing ? .trailing : .leading)
-                .frame(width: 56)
-                .allowsHitTesting(false)
-            Button(action: action) {
-                Image(systemName: trailing ? "chevron.right" : "chevron.left")
-                    .font(.body.weight(.bold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .padding(trailing ? .trailing : .leading, 8)
-            .accessibilityLabel(trailing ? "Scroll to the end of the bracket" : "Scroll to the start of the bracket")
+        Button(action: action) {
+            Image(systemName: trailing ? "chevron.right" : "chevron.left")
+                .font(.body.weight(.bold))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .padding(trailing ? .trailing : .leading, 8)
+        .accessibilityLabel(trailing ? "Scroll to the end of the bracket" : "Scroll to the start of the bracket")
         .frame(maxHeight: .infinity)
     }
 }
 
-/// A fade and a chevron at the trailing edge of a canvas that scrolls sideways
-/// (Playoff History). Decoration only: it takes no touches, so the canvas
+/// A chevron at the trailing edge of a canvas that scrolls sideways (Playoff
+/// History), over the canvas's own fade. Decoration only: it takes no touches, so the canvas
 /// scrolls beneath it.
 private struct MoreToTheRightHint: View {
     var body: some View {
-        ZStack(alignment: .trailing) {
-            LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground).opacity(0.85)],
-                           startPoint: .leading, endPoint: .trailing)
-                .frame(width: 44)
-            Image(systemName: "chevron.compact.right")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.trailing, 6)
-        }
+        Image(systemName: "chevron.compact.right")
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.trailing, 6)
         .frame(maxHeight: .infinity)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

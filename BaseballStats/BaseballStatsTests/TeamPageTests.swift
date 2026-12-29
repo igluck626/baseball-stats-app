@@ -226,6 +226,27 @@ struct TeamRosterTests {
         #expect(resolved.count == 5)
     }
 
+    /// The list shows everyone the badge counts: BDL's "Out" (and a status it
+    /// has never sent before) gets its own section after the IL ones.
+    @Test @MainActor func theInjuryReportDropsNobody() {
+        func p(_ id: Int, _ status: String) -> InjuredPlayer {
+            InjuredPlayer(bdl_id: id, name: "P\(id)", position: nil, status: status)
+        }
+        let players = [p(1, "60-Day-IL"), p(2, "Out"), p(3, "Day-To-Day"), p(4, "Paternity"), p(5, "Out")]
+        let groups = InjuryReportSheet.grouped(players)
+        #expect(groups.map(\.label) == ["DAY-TO-DAY", "60-DAY IL", "OUT", "PATERNITY"])
+        #expect(groups.map { $0.players.map(\.bdl_id) } == [[3], [1], [2, 5], [4]])
+    }
+
+    /// A wide window's standings fill the card; a phone's are untouched.
+    @Test func standingsWidenOnlyWhenThereIsRoom() {
+        #expect(StandingsStretch.factor(available: 388, natural: 360) == 1)
+        #expect(StandingsStretch.factor(available: 0, natural: 596) == 1)
+        #expect(StandingsStretch.factor(available: 600, natural: 700) == 1, "never narrower")
+        let f = StandingsStretch.factor(available: 1148, natural: 596)
+        #expect(abs((596 - 14) * f + 14 - 1148) < 0.001, "fills the card exactly")
+    }
+
     @Test func theSecondaryLineMarksAWholeSeason() {
         func player(_ jersey: String?, _ scope: String?) -> RosterPlayer {
             RosterPlayer(player_id: 1, name: "X", bdl_id: 1, position: "CF", jersey: jersey,

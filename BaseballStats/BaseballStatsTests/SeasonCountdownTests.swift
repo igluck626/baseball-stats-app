@@ -40,6 +40,10 @@ struct SeasonCountdownTests {
         #expect(c.countText(eastern(2027, 2, 9)) == "Today")
         #expect(c.countText(eastern(2027, 2, 8, hour: 2)) == "1 day")
         #expect(c.countText(eastern(2027, 2, 7, hour: 23)) == "2 days")
+        // VoiceOver reads the clock's digits, not the calendar days.
+        #expect(c.spokenClock(eastern(2027, 2, 7, hour: 23)) == "1 day, 1 hour")
+        #expect(c.spokenClock(eastern(2027, 2, 8, hour: 2)) == "22 hours")
+        #expect(c.spokenClock(eastern(2027, 2, 9)) == nil)
     }
 
     /// The clock runs to midnight Eastern starting the day, and stops there.

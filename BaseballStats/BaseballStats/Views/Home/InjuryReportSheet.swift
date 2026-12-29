@@ -35,14 +35,29 @@ struct InjuryReportSheet: View {
 
     /// Section order — least severe first. Each entry pairs the
     /// uppercase display label with the BDL hyphenated wire string
-    /// that matches into it. Adding a new bucket (e.g.,
-    /// "Bereavement-List") only needs an entry here.
+    /// that matches into it. A status not listed here (BDL also sends
+    /// "Out") still gets a section, after these — see `grouped`.
     private static let sections: [(label: String, status: String)] = [
         ("DAY-TO-DAY", "Day-To-Day"),
         ("10-DAY IL",  "10-Day-IL"),
         ("15-DAY IL",  "15-Day-IL"),
         ("60-DAY IL",  "60-Day-IL"),
     ]
+
+    /// Every player, under his status: the known statuses in `sections` order,
+    /// then any other under its own name, in the order the server sent them.
+    /// Nobody is dropped, so the list always matches the count on the team page.
+    static func grouped(_ players: [InjuredPlayer]) -> [(label: String, players: [InjuredPlayer])] {
+        let known = Set(sections.map(\.status))
+        var others: [String] = []
+        for p in players where !known.contains(p.status) && !others.contains(p.status) {
+            others.append(p.status)
+        }
+        return (sections + others.map { (label: $0.uppercased(), status: $0) }).compactMap { section in
+            let bucket = players.filter { $0.status == section.status }
+            return bucket.isEmpty ? nil : (section.label, bucket)
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -94,13 +109,10 @@ struct InjuryReportSheet: View {
         } else {
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(Self.sections, id: \.status) { section in
-                        let bucket = players.filter { $0.status == section.status }
-                        if !bucket.isEmpty {
-                            sectionHeader(section.label)
-                            ForEach(Array(bucket.enumerated()), id: \.offset) { _, player in
-                                rowButton(player)
-                            }
+                    ForEach(Self.grouped(players), id: \.label) { section in
+                        sectionHeader(section.label)
+                        ForEach(Array(section.players.enumerated()), id: \.offset) { _, player in
+                            rowButton(player)
                         }
                     }
                 }

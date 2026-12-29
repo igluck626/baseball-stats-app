@@ -166,8 +166,7 @@ struct AwardVotingRow: View {
             pieces.append(formatWar(b.WAR))
             pieces.append(formatOpsPlus(b.OPSplus))
         }
-        let s = pieces.compactMap { $0 }.joined(separator: " · ")
-        return s.isEmpty ? nil : s
+        return joined(pieces)
     }
 
     /// `includeExtended` gates WAR and ERA+ — both are dropped on
@@ -185,7 +184,14 @@ struct AwardVotingRow: View {
             pieces.append(formatWar(p.WAR))
             pieces.append(formatEraPlus(p.ERAplus))
         }
-        let s = pieces.compactMap { $0 }.joined(separator: " · ")
+        return joined(pieces)
+    }
+
+    /// The pieces on one line, or wrapped only BETWEEN them: no-break spaces hold
+    /// "7.2 WAR" together and keep each dot at the end of a line.
+    private func joined(_ pieces: [String?]) -> String? {
+        let s = pieces.compactMap { $0?.replacingOccurrences(of: " ", with: "\u{00A0}") }
+            .joined(separator: "\u{00A0}· ")
         return s.isEmpty ? nil : s
     }
 

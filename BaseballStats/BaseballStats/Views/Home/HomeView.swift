@@ -1693,7 +1693,7 @@ private struct TeamToolsCard: View {
     private static let dividerInset: CGFloat = 58
 
     private var injuryCaption: String {
-        injuryCount == 1 ? "1 player on the IL" : "\(injuryCount) players on the IL"
+        injuryCount == 1 ? "1 injured player" : "\(injuryCount) injured players"
     }
 
     var body: some View {

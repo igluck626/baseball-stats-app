@@ -60,6 +60,16 @@ struct SeasonCountdown: Codable, Hashable {
         return n == 1 ? "1 day" : "\(n) days"
     }
 
+    /// The clock as VoiceOver reads it — "42 days, 6 hours", the digits on screen
+    /// without the ones that change every minute. `countText` counts calendar
+    /// days, one more than the clock's for most of a day. Nil with no clock.
+    func spokenClock(_ now: Date = Date()) -> String? {
+        guard let r = remaining(now) else { return nil }
+        func n(_ v: Int, _ unit: String) -> String { "\(v) \(unit)\(v == 1 ? "" : "s")" }
+        if r.days > 0 { return "\(n(r.days, "day")), \(n(r.hours, "hour"))" }
+        return r.hours > 0 ? n(r.hours, "hour") : "less than an hour"
+    }
+
     /// Days, hours, minutes and seconds to midnight Eastern starting the
     /// milestone's day — the clock's digits. No milestone has an official hour,
     /// so the clock runs out as the day begins in New York. Nil when the date

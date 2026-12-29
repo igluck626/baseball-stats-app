@@ -659,6 +659,7 @@ private enum CompareLayout {
 // MARK: - Main view
 
 struct PlayerCompareView: View {
+    @Environment(\.colorScheme) private var colorScheme
     /// Passed explicitly (not `@EnvironmentObject`) because environment objects
     /// don't reliably cross the `.sheet` boundary — the same reason
     /// `ScheduleSheet` takes them.
@@ -928,7 +929,12 @@ struct PlayerCompareView: View {
             // Frozen stat-label column. Header spacer aligns it with the
             // player tiles; a hairline under each pairs with the value rows.
             VStack(spacing: 0) {
-                Color.clear.frame(height: CompareLayout.headerHeight)
+                // Solid, in the shade the label column's material comes out as.
+                Color(.systemBackground)
+                    .overlay(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.06))
+                    .frame(height: CompareLayout.headerHeight)
+                    .modifier(pinnedHeader)
+                    .zIndex(1)
                 Divider().opacity(0.3)
                 ForEach(Array(vm.stats.enumerated()), id: \.element.id) { idx, stat in
                     Text(stat.label)
@@ -991,6 +997,8 @@ struct PlayerCompareView: View {
                             .strokeBorder(Color.accentColor, lineWidth: 2)
                     }
                 }
+                .modifier(pinnedHeader)
+                .zIndex(1)
             Divider().opacity(0.3)
             ForEach(Array(vm.stats.enumerated()), id: \.element.id) { idx, stat in
                 statCell(player: player, stat: stat, values: values)
@@ -999,6 +1007,15 @@ struct PlayerCompareView: View {
         }
         .frame(width: CompareLayout.columnWidth)
     }
+
+    /// Holds a name tile at the top of the screen while its column scrolls by,
+    /// stopping one row above the table's end.
+    private var pinnedHeader: PinnedTableHeader {
+        PinnedTableHeader(limit: CGFloat(max(0, vm.stats.count - 1)) * CompareLayout.rowHeight)
+    }
+
+    /// Solid behind the held tiles, so the rows passing under them don't show.
+    private var headerBacking: Color { Color(.secondarySystemBackground) }
 
     private func playerHeader(_ player: ComparePlayer) -> some View {
         let tint = TeamColors.color(for: player.teamCode) ?? .accentColor
@@ -1023,6 +1040,7 @@ struct PlayerCompareView: View {
                 .frame(height: CompareLayout.headerHeight)
                 .padding(.horizontal, 8)
                 .background(tint.opacity(0.12))
+                .background(headerBacking)
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(tint).frame(height: 2)
                 }
@@ -1138,6 +1156,18 @@ struct PlayerCompareView: View {
     private func teamLabel(_ code: String?) -> String {
         guard let code, !code.isEmpty else { return "—" }
         return teamAbbreviation(for: code)
+    }
+}
+
+/// Keeps a table's header row in view: once the enclosing vertical scroll view
+/// carries it past the top, it moves down by as much, up to `limit`.
+private struct PinnedTableHeader: ViewModifier {
+    let limit: CGFloat
+
+    func body(content: Content) -> some View {
+        content.visualEffect { [limit] view, geo in
+            view.offset(y: min(limit, max(0, -geo.frame(in: .scrollView(axis: .vertical)).minY)))
+        }
     }
 }
 

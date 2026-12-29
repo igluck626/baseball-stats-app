@@ -55,6 +55,9 @@ struct PlayerSearchResultRow: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 6)
+        // The whole row is the tap target: a plain-style button otherwise
+        // ignores the blank stretch between the text and the chevron.
+        .contentShape(Rectangle())
     }
 
     // MARK: - Subviews

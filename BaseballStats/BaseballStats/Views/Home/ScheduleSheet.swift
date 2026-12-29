@@ -55,7 +55,7 @@ struct ScheduleSheet: View {
                             .font(.headline.weight(.semibold))
                     }
                 }
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }
                 }
             }

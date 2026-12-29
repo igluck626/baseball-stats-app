@@ -517,6 +517,10 @@ private enum CardStyle: Equatable {
 /// stat columns can be swiped to reveal WCGB / L10 / STRK / HOME /
 /// AWAY / RDIFF on narrower screens.
 private struct DivisionCard: View {
+    @State private var width: CGFloat = 0
+    /// Fills a wide window (`StandingsStretch`); 1 on a phone.
+    private var stretch: CGFloat { StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical)) }
+
     let title: String
     let teams: [TeamStanding]
     let style: CardStyle
@@ -577,7 +581,7 @@ private struct DivisionCard: View {
 
             HStack(spacing: 0) {
                 frozenPane
-                    .frame(width: StandingsLayout.identityWidth)
+                    .frame(width: StandingsLayout.identityWidth * stretch)
                     .background(.ultraThinMaterial)
                     .shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0)
                     .zIndex(1)
@@ -590,6 +594,7 @@ private struct DivisionCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private var frozenPane: some View {
@@ -614,7 +619,7 @@ private struct DivisionCard: View {
 
     private var scrollablePane: some View {
         VStack(spacing: 0) {
-            ScrollableStatsHeader(isHistorical: isHistorical)
+            ScrollableStatsHeader(stretch: stretch, isHistorical: isHistorical)
             Divider().opacity(0.4)
             ForEach(Array(teams.enumerated()), id: \.offset) { index, team in
                 // GB here is games back from the team's DIVISION leader
@@ -627,6 +632,7 @@ private struct DivisionCard: View {
                 // leader fallback, which would compute against the
                 // wrong team in this card.
                 ScrollableStatsRow(
+                    stretch: stretch,
                     team: team,
                     leader: nil,
                     isLeader: team.rank == 1,
@@ -679,6 +685,27 @@ private enum StandingsLayout {
     /// column boundary.
     static let divisionGapHeight: CGFloat = 14
     static let divisionRuleHeight: CGFloat = 2
+    static let trailing: CGFloat = StandingsStretch.trailing
+
+    /// The whole table at its own widths: the team column and every stat column.
+    static func natural(isHistorical: Bool) -> CGFloat {
+        let live = isHistorical ? 0 : gb + 3 * record + streak
+        return identityWidth + 2 * cell + pct + gb + live + diff + trailing
+    }
+}
+
+/// How much a standings table widens to fill its card. By the card's measured
+/// width only: a phone held upright keeps the widths above and scrolls.
+enum StandingsStretch {
+    static let from: CGFloat = 600
+
+    static func factor(available: CGFloat, natural: CGFloat) -> CGFloat {
+        guard available >= from, natural > StandingsStretch.trailing else { return 1 }
+        return max(1, (available - trailing) / (natural - trailing))
+    }
+
+    /// The padding after the last column, which doesn't widen.
+    static let trailing: CGFloat = 14
 }
 
 // MARK: - Row helpers
@@ -853,6 +880,10 @@ private func formatDiff(_ value: Int?) -> String {
 /// view — the row structures on the two sides must match index-
 /// for-index so heights line up across the column gap.
 private struct LeagueTable: View {
+    @State private var width: CGFloat = 0
+    /// Fills a wide window (`StandingsStretch`); 1 on a phone.
+    private var stretch: CGFloat { StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical)) }
+
     let buckets: [String: [TeamStanding]]
     let leagueLabel: String
     let isHistorical: Bool
@@ -929,7 +960,7 @@ private struct LeagueTable: View {
     var body: some View {
         HStack(spacing: 0) {
             frozenPane
-                .frame(width: StandingsLayout.identityWidth)
+                .frame(width: StandingsLayout.identityWidth * stretch)
                 .background(.ultraThinMaterial)
                 .shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0)
                 .zIndex(1)
@@ -941,6 +972,7 @@ private struct LeagueTable: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     // MARK: Frozen + scrollable panes
@@ -985,10 +1017,11 @@ private struct LeagueTable: View {
                 // side — must follow the spacer (which pairs with
                 // the frozen pane's `DivisionSectionLabel`) so the
                 // two panes' rows stay aligned at every Y position.
-                ScrollableStatsHeader(isHistorical: isHistorical)
+                ScrollableStatsHeader(stretch: stretch, isHistorical: isHistorical)
                 Divider().opacity(0.4)
                 ForEach(Array(group.teams.enumerated()), id: \.offset) { tIdx, team in
                     ScrollableStatsRow(
+                    stretch: stretch,
                         team: team,
                         leader: group.teams.first,
                         isLeader: team.rank == 1,
@@ -1169,24 +1202,25 @@ private struct FrozenIdentityCell: View {
 /// historical mode the five live-only columns (WCGB / L10 / STRK /
 /// HOME / AWAY) collapse out, leaving W / L / PCT / GB / RDIFF.
 private struct ScrollableStatsHeader: View {
+    let stretch: CGFloat
     let isHistorical: Bool
 
     var body: some View {
         HStack(spacing: 0) {
-            cell("W",     width: StandingsLayout.cell)
-            cell("L",     width: StandingsLayout.cell)
-            cell("PCT",   width: StandingsLayout.pct)
-            cell("GB",    width: StandingsLayout.gb)
+            cell("W",     width: StandingsLayout.cell * stretch)
+            cell("L",     width: StandingsLayout.cell * stretch)
+            cell("PCT",   width: StandingsLayout.pct * stretch)
+            cell("GB",    width: StandingsLayout.gb * stretch)
             if !isHistorical {
-                cell("WCGB", width: StandingsLayout.gb)
-                cell("L10",  width: StandingsLayout.record)
-                cell("STRK", width: StandingsLayout.streak)
-                cell("HOME", width: StandingsLayout.record)
-                cell("AWAY", width: StandingsLayout.record)
+                cell("WCGB", width: StandingsLayout.gb * stretch)
+                cell("L10",  width: StandingsLayout.record * stretch)
+                cell("STRK", width: StandingsLayout.streak * stretch)
+                cell("HOME", width: StandingsLayout.record * stretch)
+                cell("AWAY", width: StandingsLayout.record * stretch)
             }
-            cell("RDIFF", width: StandingsLayout.diff)
+            cell("RDIFF", width: StandingsLayout.diff * stretch)
         }
-        .padding(.trailing, 14)
+        .padding(.trailing, StandingsLayout.trailing)
         .frame(height: StandingsLayout.headerHeight)
     }
 
@@ -1202,6 +1236,7 @@ private struct ScrollableStatsHeader: View {
 /// in lockstep with `FrozenIdentityCell` on the frozen side via
 /// matching `StandingsLayout.rowHeight`.
 private struct ScrollableStatsRow: View {
+    let stretch: CGFloat
     let team: TeamStanding
     let leader: TeamStanding?
     let isLeader: Bool
@@ -1261,21 +1296,21 @@ private struct ScrollableStatsRow: View {
         let ra = gbOverride?.runsAllowed ?? team.runs_allowed
         let diff: Int? = (rs != nil || ra != nil) ? ((rs ?? 0) - (ra ?? 0)) : nil
         return HStack(spacing: 0) {
-            statCell(formatInt(adjW), width: StandingsLayout.cell)
-            wlLossCell(adjL, dagger: adjusted, width: StandingsLayout.cell)
-            statCell(pctText, width: StandingsLayout.pct)
-            statCell(gbText, width: StandingsLayout.gb, dim: gbText == "—")
+            statCell(formatInt(adjW), width: StandingsLayout.cell * stretch)
+            wlLossCell(adjL, dagger: adjusted, width: StandingsLayout.cell * stretch)
+            statCell(pctText, width: StandingsLayout.pct * stretch)
+            statCell(gbText, width: StandingsLayout.gb * stretch, dim: gbText == "—")
             if !isHistorical {
-                statCell(wcgbText, width: StandingsLayout.gb, dim: true)
-                statCell(lastTenText, width: StandingsLayout.record)
-                statCell(strkText, width: StandingsLayout.streak)
-                statCell(homeText, width: StandingsLayout.record)
-                statCell(awayText, width: StandingsLayout.record)
+                statCell(wcgbText, width: StandingsLayout.gb * stretch, dim: true)
+                statCell(lastTenText, width: StandingsLayout.record * stretch)
+                statCell(strkText, width: StandingsLayout.streak * stretch)
+                statCell(homeText, width: StandingsLayout.record * stretch)
+                statCell(awayText, width: StandingsLayout.record * stretch)
             }
-            statCell(formatDiff(diff), width: StandingsLayout.diff)
+            statCell(formatDiff(diff), width: StandingsLayout.diff * stretch)
         }
         .font(.subheadline)
-        .padding(.trailing, 14)
+        .padding(.trailing, StandingsLayout.trailing)
         .frame(height: StandingsLayout.rowHeight)
     }
 

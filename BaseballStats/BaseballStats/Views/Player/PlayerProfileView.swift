@@ -174,6 +174,12 @@ struct PlayerProfileScreen: View {
 
     /// The header's name is above the top edge, so the bar shows it.
     @State private var nameScrolledAway = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// A folded iPhone stands its bar buttons in a column down one side and
+    /// leaves the bar's title out. Every other window's sides match.
+    @State private var barIsOnTheSide = false
+    /// The name floats over the page instead of sitting in the bar.
+    private var nameFloats: Bool { horizontalSizeClass == .regular || barIsOnTheSide }
     /// Tracks light vs. dark so the header's team-color backdrop can
     /// nudge its opacity up in dark mode (the tint reads weaker
     /// against the system dark background otherwise).
@@ -305,14 +311,41 @@ struct PlayerProfileScreen: View {
                 // header is no longer a cinematic photo, so the system
                 // back chevron renders against the standard nav surface.
                 .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+                // With the buttons down the side, all that is left of the bar
+                // is a thin stripe of that material across the page.
+                .toolbarBackgroundVisibility(barIsOnTheSide ? .hidden : .automatic, for: .navigationBar)
                 .toolbar {
                     // Whose page this is, once the header has scrolled away.
-                    ToolbarItem(placement: .principal) {
+                    // Not on an iPad: the tabs own the bar's one row there, and
+                    // a title adds a second, blank until needed.
+                    if !nameFloats {
+                        ToolbarItem(placement: .principal) {
+                            Text(player.name)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .opacity(nameScrolledAway ? 1 : 0)
+                                .animation(.easeInOut(duration: 0.2), value: nameScrolledAway)
+                                .accessibilityHidden(!nameScrolledAway)
+                        }
+                    }
+                }
+                .onGeometryChange(for: Bool.self) {
+                    abs($0.safeAreaInsets.leading - $0.safeAreaInsets.trailing) > 1
+                } action: { barIsOnTheSide = $0 }
+                // Elsewhere the same name floats under the bar, over the page,
+                // so nothing moves to make room for it.
+                .overlay(alignment: .top) {
+                    if nameFloats {
                         Text(player.name)
                             .font(.headline)
                             .lineLimit(1)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .glassEffect(.regular, in: Capsule())
+                            .padding(.top, 8)
                             .opacity(nameScrolledAway ? 1 : 0)
                             .animation(.easeInOut(duration: 0.2), value: nameScrolledAway)
+                            .allowsHitTesting(false)
                             .accessibilityHidden(!nameScrolledAway)
                     }
                 }
