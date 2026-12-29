@@ -100,7 +100,8 @@ final class APIClient {
             path: "/players/heat",
             query: [URLQueryItem(name: "limit", value: String(limit))]
         )
-        return try await get(url)
+        // The Search landing waits on this answer before it shows anything.
+        return try await get(url, timeout: 10)
     }
 
     /// `GET /news?team={lahmanCode}&limit=N`. Newest-first team news. Pass a
@@ -663,12 +664,14 @@ final class APIClient {
     }
 
     /// Generic GET that decodes the response body into `T` or throws.
-    private func get<T: Decodable>(_ url: URL) async throws -> T {
-        try await get(url, using: decoder)
+    private func get<T: Decodable>(_ url: URL, timeout: TimeInterval? = nil) async throws -> T {
+        try await get(url, using: decoder, timeout: timeout)
     }
 
-    private func get<T: Decodable>(_ url: URL, using decoder: JSONDecoder) async throws -> T {
-        let (data, response) = try await dataTask(for: url)
+    private func get<T: Decodable>(
+        _ url: URL, using decoder: JSONDecoder, timeout: TimeInterval? = nil,
+    ) async throws -> T {
+        let (data, response) = try await dataTask(for: url, timeout: timeout)
 
         guard let http = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
@@ -748,9 +751,11 @@ final class APIClient {
 
     /// URLSession.data wrapper that translates transport-level failures
     /// (no network, DNS, TLS, ...) into APIError.transport.
-    private func dataTask(for url: URL) async throws -> (Data, URLResponse) {
+    private func dataTask(for url: URL, timeout: TimeInterval? = nil) async throws -> (Data, URLResponse) {
+        var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         do {
-            return try await session.data(from: url)
+            return try await session.data(for: request)
         } catch {
             throw APIError.transport(underlying: error)
         }

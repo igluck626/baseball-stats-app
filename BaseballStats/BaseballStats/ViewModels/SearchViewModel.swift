@@ -27,6 +27,7 @@ final class SearchViewModel: ObservableObject {
     @Published var heat: HeatLeadersResponse = .empty
     @Published var isLoadingHeat: Bool = false
     private var didLoadHeat = false
+    private var didTryHeat = false
 
     /// True once a heat fetch has succeeded with at least one rated player.
     var hasHeat: Bool { !heat.isEmpty }
@@ -91,6 +92,23 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
+    /// Fill the idle landing: the hot/cold lists, or Active Stars when there
+    /// are none. If neither loads (no connection, server restarting), it tries
+    /// again after each of `retryDelays`, then every last one, until something
+    /// is on screen or the view's task is cancelled.
+    func loadLanding(retryDelays: [Duration] = [.seconds(3), .seconds(6), .seconds(15), .seconds(30)]) async {
+        var attempt = 0
+        while !Task.isCancelled {
+            await loadHeat()
+            // Active Stars costs ten fetches, so only when there's no heat.
+            if !hasHeat { await loadActiveStars() }
+            if hasHeat || !activeStars.isEmpty { return }
+            guard let last = retryDelays.last else { return }
+            try? await Task.sleep(for: attempt < retryDelays.count ? retryDelays[attempt] : last)
+            attempt += 1
+        }
+    }
+
     /// Fan out parallel `/players/by-mlb-id/{id}` fetches for the
     /// curated active-star ids and publish them in the canonical
     /// display order. No-op if already loaded so view-appear retries
@@ -125,7 +143,10 @@ final class SearchViewModel: ObservableObject {
     /// fetch leaves `heat` empty so the view falls back to Active Stars.
     func loadHeat() async {
         guard !didLoadHeat else { return }
-        isLoadingHeat = true
+        // Only the first try shows the spinner; retries keep the placeholder
+        // cards up instead of flickering between the two.
+        isLoadingHeat = !didTryHeat
+        didTryHeat = true
         if let resp = try? await api.getHeatLeaders(limit: 12) {
             heat = resp
             didLoadHeat = true

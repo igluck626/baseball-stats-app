@@ -56,10 +56,7 @@ struct SearchView: View {
             .textInputAutocapitalization(.words)
             .autocorrectionDisabled()
             .task {
-                await viewModel.loadHeat()
-                // Active Stars is now only a fallback for when no heat has
-                // been computed yet — skip its 10 fetches when heat landed.
-                if !viewModel.hasHeat { await viewModel.loadActiveStars() }
+                await viewModel.loadLanding()
             }
             .sheet(isPresented: $showingCompare) {
                 PlayerCompareView(navigation: navigation, liveStore: liveStore)
