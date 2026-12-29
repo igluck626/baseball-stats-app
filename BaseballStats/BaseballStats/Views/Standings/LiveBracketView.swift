@@ -300,8 +300,8 @@ struct SeriesGamesSheet: View {
             .navigationTitle(slot.roundName ?? "Series")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
                 }
             }
             .stackDestinations(BoxScoreContext(

@@ -1191,16 +1191,12 @@ private struct ComparePlayerSearchSheet: View {
                     ProgressView().controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if vm.errorMessage != nil, vm.results.isEmpty, trimmed.count >= 2 {
-                    ContentUnavailableView(
-                        "Couldn't Search",
-                        systemImage: "wifi.exclamationmark",
-                        description: Text("Check your connection and try again.")
-                    )
+                    LoadFailedView(title: "Couldn't search") { await vm.search() }
                 } else if trimmed.count < 2 {
                     ContentUnavailableView(
-                        "Search Players",
+                        "Search players",
                         systemImage: "magnifyingglass",
-                        description: Text("Type a name to find a player to add.")
+                        description: Text("Type at least 2 characters to find a player.")
                     )
                 } else if vm.results.isEmpty {
                     ContentUnavailableView.search(text: trimmed)

@@ -61,6 +61,7 @@ struct TeamNewsListView: View {
 
     @State private var articles: [NewsArticle] = []
     @State private var isLoading = true
+    @State private var failed = false
     @State private var selectedArticle: NewsArticle?
 
     private var navTitle: String {
@@ -94,6 +95,8 @@ struct TeamNewsListView: View {
         if isLoading {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if failed && articles.isEmpty {
+            LoadFailedView(title: "Couldn't load news") { await load() }
         } else if articles.isEmpty {
             // Reached intentionally, so a brief message is fine here (unlike
             // the Home carousel, which hides itself when empty).
@@ -120,18 +123,27 @@ struct TeamNewsListView: View {
 
     private func load() async {
         isLoading = true
+        defer { isLoading = false }
+        do {
+            articles = try await fetched()
+            failed = false
+        } catch {
+            failed = true
+        }
+    }
+
+    private func fetched() async throws -> [NewsArticle] {
         switch scope {
         case .team:
             // limit=25 to show the full set the backend holds per team.
-            articles = (try? await APIClient.shared.getNews(team: lahmanCode, limit: 25)) ?? []
+            return try await APIClient.shared.getNews(team: lahmanCode, limit: 25)
         case .league:
             // Team omitted → league-wide. The feed is heavily syndicated (one
             // wire story stored per team), so pull the endpoint max (50), dedup
             // the cross-team copies, then keep the newest 25 distinct stories.
-            let raw = (try? await APIClient.shared.getNews(team: nil, limit: 50)) ?? []
-            articles = Array(NewsArticle.deduplicated(raw).prefix(25))
+            let raw = try await APIClient.shared.getNews(team: nil, limit: 50)
+            return Array(NewsArticle.deduplicated(raw).prefix(25))
         }
-        isLoading = false
     }
 }
 

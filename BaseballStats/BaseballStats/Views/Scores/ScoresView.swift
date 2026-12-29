@@ -1066,6 +1066,7 @@ struct ScoresView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 4)
             .padding(.horizontal, 4)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - Formatters
@@ -1723,7 +1724,7 @@ private struct FinalGameCard: View {
     }
 
     private func cell(_ v: Int?) -> String {
-        v.map(String.init) ?? "-"
+        v.map(String.init) ?? "—"
     }
 
     /// "LAD (32-14)" — abbreviation + the record after this game, the same

@@ -214,11 +214,11 @@ struct AwardVotingBrowserView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't Load Awards", systemImage: "exclamationmark.triangle")
+                Label("Couldn't load awards", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Retry") { Task { await vm.loadAvailability() } }
+                Button("Try Again") { Task { await vm.loadAvailability() } }
                     .buttonStyle(.borderedProminent)
             }
         case .loaded:

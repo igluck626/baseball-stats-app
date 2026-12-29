@@ -25,6 +25,7 @@ struct TeamStatsCard: View {
                 Text("TEAM STATS")
                     .font(.caption.weight(.bold))
                     .tracking(0.8)
+                    .accessibilityAddTraits(.isHeader)
                     .foregroundStyle(.secondary)
                 if rows.contains(where: { $0.key == "xba" }) {
                     Button { showingInfo = true } label: {

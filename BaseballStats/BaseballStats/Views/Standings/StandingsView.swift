@@ -70,7 +70,7 @@ struct StandingsView: View {
             switch self {
             case .al: return "AL"
             case .nl: return "NL"
-            case .wc: return "Wildcard"
+            case .wc: return "Wild Card"
             }
         }
     }
@@ -193,20 +193,6 @@ struct StandingsView: View {
         .labelsHidden()
     }
 
-    /// How many wild-card slots existed per league in a given year.
-    /// 0 = pre-1994, no wild-card era — tab stays hidden.
-    /// 1 = original 1994–2011 single-wild-card format.
-    /// 3 = modern expanded format (2012+ — covers the 2 / 3 wild-
-    ///     card era variants; close enough for the green-tint
-    ///     "in the picture" highlight count).
-    private static func wildcardSpots(for year: Int) -> Int {
-        switch year {
-        case ..<1994:     return 0
-        case 1994...2011: return 1
-        default:          return 3
-        }
-    }
-
     // MARK: - Bracket
 
     /// One-time: open on the bracket when `standingsDefault` says so. Runs
@@ -267,6 +253,7 @@ struct StandingsView: View {
             }
         case .loaded(let bracket):
             LiveBracketView(bracket: bracket) { selectedSlot = $0 }
+                .refreshable { await Task { await bracketVM.load(quiet: true) }.value }
         }
     }
 
@@ -367,6 +354,7 @@ struct StandingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
+        .refreshable { await viewModel.refresh() }
     }
 
     /// True when the loaded standings carry none of the live-only
@@ -399,7 +387,7 @@ struct StandingsView: View {
         //   • Modern years where neither league has any WC data
         //     (e.g. early-season cold-start before standings load).
         let hasWildcardData = !viewModel.alWildcard.isEmpty || !viewModel.nlWildcard.isEmpty
-        let showWildcard = Self.wildcardSpots(for: viewModel.selectedYear) > 0
+        let showWildcard = viewModel.selectedYear >= StandingsViewModel.firstWildcardYear
             && hasWildcardData
         let available: [TabSelection] = showWildcard
             ? TabSelection.allCases
@@ -418,15 +406,20 @@ struct StandingsView: View {
         }
     }
 
+    private func holders(_ contenders: [TeamStanding]) -> Set<String> {
+        StandingsViewModel.wildcardHolders(contenders, year: viewModel.selectedYear,
+                                           postseasonTeams: viewModel.postseasonTeams)
+    }
+
     @ViewBuilder
     private var wildcardContent: some View {
-        let spots = Self.wildcardSpots(for: viewModel.selectedYear)
         VStack(spacing: 16) {
             if !viewModel.alWildcard.isEmpty {
                 DivisionCard(
-                    title: "AL Wildcard",
+                    title: "AL Wild Card",
                     teams: viewModel.alWildcard,
-                    style: .wildcard(spots: spots),
+                    holders: holders(viewModel.alWildcard),
+                    divisionLeaders: isHistoricalView ? viewModel.alStandings.compactMapValues(\.first) : [:],
                     isHistorical: isHistoricalView,
                     adjustments: viewModel.todayAdjustments,
                     adjustedGB: viewModel.adjustedGB,
@@ -437,9 +430,10 @@ struct StandingsView: View {
             }
             if !viewModel.nlWildcard.isEmpty {
                 DivisionCard(
-                    title: "NL Wildcard",
+                    title: "NL Wild Card",
                     teams: viewModel.nlWildcard,
-                    style: .wildcard(spots: spots),
+                    holders: holders(viewModel.nlWildcard),
+                    divisionLeaders: isHistoricalView ? viewModel.nlStandings.compactMapValues(\.first) : [:],
                     isHistorical: isHistoricalView,
                     adjustments: viewModel.todayAdjustments,
                     adjustedGB: viewModel.adjustedGB,
@@ -503,15 +497,10 @@ struct StandingsView: View {
 
 // MARK: - Division card
 
-private enum CardStyle: Equatable {
-    case division              // Highlight the top row as division leader.
-    case wildcard(spots: Int)  // Highlight the top `spots` as wild-card holders.
-}
-
 /// One DivisionCard renders one card's worth of standings as a frozen
 /// team-identity column on the left plus a horizontally scrolling stat
-/// pane on the right. Used by the Wildcard tab, which renders one card
-/// per league (AL Wildcard / NL Wildcard) without the AL/NL three-
+/// pane on the right. Used by the Wild Card tab, which renders one card
+/// per league (AL Wild Card / NL Wild Card) without the AL/NL three-
 /// division grouping. Mirrors `LeagueTable`'s frozen-pane pattern so
 /// both tabs read consistently — the team name stays put while the
 /// stat columns can be swiped to reveal WCGB / L10 / STRK / HOME /
@@ -523,7 +512,11 @@ private struct DivisionCard: View {
 
     let title: String
     let teams: [TeamStanding]
-    let style: CardStyle
+    /// The clubs that hold (or held) a wild card; their rows are tinted.
+    let holders: Set<String>
+    /// A past season's division leaders by division code, to work out GB from;
+    /// empty for the current season, whose rows carry GB already.
+    let divisionLeaders: [String: TeamStanding]
     /// When true, drop the WCGB / L10 / STRK / HOME / AWAY columns —
     /// they're always null for pre-current-season rows (Lahman-
     /// loaded), so rendering em-dashes adds visual noise without
@@ -573,6 +566,7 @@ private struct DivisionCard: View {
             HStack {
                 Text(title)
                     .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
             }
             .padding(.horizontal, 14)
@@ -597,6 +591,11 @@ private struct DivisionCard: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
+    /// Green for a club in the playoffs through the wild card.
+    private func rowBackground(_ team: TeamStanding) -> Color {
+        team.team_id.map(holders.contains) == true ? Color.green.opacity(0.12) : .clear
+    }
+
     private var frozenPane: some View {
         VStack(spacing: 0) {
             FrozenIdentityHeader()
@@ -607,9 +606,7 @@ private struct DivisionCard: View {
                     isLeader: team.rank == 1,
                     isFavorite: team.team_id != nil && team.team_id == favoriteCode,
                 )
-                    .background(rowBackground(
-                        style: style, isLeader: index == 0, rankInList: index,
-                    ))
+                    .background(rowBackground(team))
                 if index != teams.indices.last {
                     Divider().opacity(0.4)
                 }
@@ -628,13 +625,12 @@ private struct DivisionCard: View {
                 // rank (1 = division leader), never list position, and
                 // there is no first-row "—". Rank-1 teams don't appear
                 // in wildcard lists, so the check is effectively always
-                // false; `leader: nil` skips formatGB's derive-from-
-                // leader fallback, which would compute against the
-                // wrong team in this card.
+                // false. `leader` is that division's leader in a past season,
+                // whose rows don't carry GB, and nil in the current one.
                 ScrollableStatsRow(
                     stretch: stretch,
                     team: team,
-                    leader: nil,
+                    leader: team.division.flatMap { divisionLeaders[$0] },
                     isLeader: team.rank == 1,
                     isHistorical: isHistorical,
                     adjustment: adjustment(for: team),
@@ -642,9 +638,7 @@ private struct DivisionCard: View {
                     lastTenOverride: lastTen(for: team),
                     wildcardContenders: wildcardContenders,
                 )
-                .background(rowBackground(
-                    style: style, isLeader: index == 0, rankInList: index,
-                ))
+                .background(rowBackground(team))
                 if index != teams.indices.last {
                     Divider().opacity(0.4)
                 }
@@ -740,20 +734,6 @@ private func standingsLegendText(_ teams: [TeamStanding], divisionTables: Bool) 
     }
     guard let first = parts.first else { return nil }
     return parts.dropFirst().reduce(first) { $0 + Text(" · ") + $1 }
-}
-
-/// Subtle row background. Division view leaves every row plain —
-/// the leader is obvious from being first, so no accent fill or
-/// star (MLB app convention). Wild-card view tints the top-N rows
-/// green to signal "in the playoffs as of right now," where N is
-/// the era's slot count (1 for 1994–2011, 3 for 2012+).
-private func rowBackground(style: CardStyle, isLeader: Bool, rankInList: Int) -> Color {
-    switch style {
-    case .division:
-        return .clear
-    case .wildcard(let spots):
-        return rankInList < spots ? Color.green.opacity(0.12) : .clear
-    }
 }
 
 // MARK: - Formatters
@@ -1066,6 +1046,7 @@ private struct DivisionSectionLabel: View {
         Text(text)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
             .padding(.leading, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: StandingsLayout.sectionLabelHeight)

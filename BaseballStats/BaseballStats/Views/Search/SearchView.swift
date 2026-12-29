@@ -113,7 +113,7 @@ struct SearchView: View {
 
     private func errorState(_ message: String) -> some View {
         ContentUnavailableView {
-            Label("Search failed", systemImage: "exclamationmark.triangle")
+            Label("Couldn't search", systemImage: "exclamationmark.triangle")
         } description: {
             Text(message)
         } actions: {
@@ -193,6 +193,7 @@ struct SearchView: View {
                     .foregroundStyle(.tint)
                 Text("Baseball History")
                     .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 16)
 
@@ -279,6 +280,7 @@ struct SearchView: View {
                     .foregroundStyle(iconColor)
                 Text(title)
                     .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 16)
 
@@ -368,6 +370,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 16)
 
             if players.isEmpty {

@@ -59,7 +59,7 @@ struct RecentPostseasonGamesSection: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Text("Recent Postseason Games").font(.headline)
+                Text("Recent Postseason Games").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
             }
             content

@@ -25,7 +25,7 @@ struct TeamHistorySheet: View {
     /// its postseason cell with one dict access instead of walking
     /// the full array.
     let postseasonByYear: [Int: [TeamPostseasonSeries]]
-    let isLoading: Bool
+    private var isLoading: Bool { vm.historyPhase == .pending }
 
     /// Passed in explicitly (not via `@EnvironmentObject`) because environment
     /// objects don't reliably cross the `.sheet` boundary — the same reason
@@ -105,7 +105,7 @@ struct TeamHistorySheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
             // The Awards section pushes the tapped winner's profile here.
@@ -121,13 +121,22 @@ struct TeamHistorySheet: View {
         .presentationBackground(.ultraThinMaterial)
     }
 
+    /// History and awards load together, so one retry covers both sections.
+    private func retry() async { await vm.loadTeamHistory(bdlTeamId: entry.bdlTeamId) }
+
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
         case .history:
             seasonHistory
         case .awards:
-            AwardsSection(awards: vm.teamAwards, tint: tint, path: $path)
+            if vm.awardsPhase == .pending && vm.teamAwards.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if vm.awardsPhase == .failed && vm.teamAwards.isEmpty {
+                LoadFailedView(title: "Couldn't load awards", retry: retry)
+            } else {
+                AwardsSection(awards: vm.teamAwards, tint: tint, path: $path)
+            }
         }
     }
 
@@ -139,6 +148,8 @@ struct TeamHistorySheet: View {
                 ProgressView()
                 Spacer()
             }
+        } else if vm.historyPhase == .failed && history.isEmpty {
+            LoadFailedView(title: "Couldn't load the team's history", retry: retry)
         } else if history.isEmpty {
             VStack(spacing: 6) {
                 Spacer()
@@ -381,6 +392,7 @@ private struct AwardsSection: View {
                     .foregroundStyle(style.color)
                 Text(group.award)
                     .font(.headline.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(group.winners.count)")
                     .font(.subheadline.weight(.semibold))
@@ -584,6 +596,7 @@ private struct YearCard: View {
         HStack(spacing: 10) {
             Text(String(year))
                 .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
                 .foregroundStyle(isDivisionWinner ? tint : .primary)
                 .monospacedDigit()
             Text(wlText)

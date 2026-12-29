@@ -990,7 +990,7 @@ struct BoxScoreView: View {
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 24)
-                            Button("Retry") {
+                            Button("Try Again") {
                                 Task { await vm.load() }
                             }
                             .buttonStyle(.borderedProminent)
@@ -1407,7 +1407,7 @@ struct BoxScoreView: View {
         let inningCount = max(innings.count, vm.displayLinescore?.scheduledInnings ?? 9)
         let cols = linescoreColumns(innings: inningCount)
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Linescore").font(.headline)
+            Text("Linescore").font(.headline).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 4) {
                     linescoreRow(label: "", cells: (1...inningCount).map { String($0) },
@@ -1499,7 +1499,7 @@ struct BoxScoreView: View {
     }
 
     private func cellValue(_ v: Int?) -> String {
-        guard let v else { return "-" }
+        guard let v else { return "—" }
         return String(v)
     }
 
@@ -1692,7 +1692,7 @@ struct BoxScoreView: View {
                     bdlTeamId: side == .away ? vm.game.bdlAwayTeamId : vm.game.bdlHomeTeamId) {
                     TeamColorSwatch(code: code)
                 }
-                Text(team.team.name).font(.headline)
+                Text(team.team.name).font(.headline).accessibilityAddTraits(.isHeader)
             }
             battingTable(team: team, cols: cols)
             pitchingTable(team: team, cols: cols)
@@ -2129,11 +2129,11 @@ struct BoxScoreView: View {
         .buttonStyle(.plain)
     }
 
-    /// "5.2" → "5.2"; "1" → "1.0"; "" → "-". Box-score IPs lacking
+    /// "5.2" → "5.2"; "1" → "1.0"; "" → "—". Box-score IPs lacking
     /// a decimal (zero-out outings, or BDL shipping a bare whole
     /// number) get a ".0" tacked on for visual consistency.
     private static func formatPitcherIP(_ s: String?) -> String {
-        guard let s, !s.isEmpty else { return "-" }
+        guard let s, !s.isEmpty else { return "—" }
         return s.contains(".") ? s : "\(s).0"
     }
 
@@ -2331,7 +2331,7 @@ struct BoxScoreView: View {
     }
 
     private func cell(_ v: Int?, width: CGFloat = 28) -> some View {
-        Text(v.map(String.init) ?? "-")
+        Text(v.map(String.init) ?? "—")
             .font(.caption)
             .monospacedDigit()
             .frame(width: width, alignment: .trailing)

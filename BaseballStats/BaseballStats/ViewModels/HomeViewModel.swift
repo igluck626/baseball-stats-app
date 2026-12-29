@@ -71,7 +71,7 @@ final class HomeViewModel: ObservableObject {
     /// folded in. Empty before the first fetch; the compact roster
     /// strip and the Roster sheet both read from this.
     @Published var roster: [RosterPlayer] = []
-    @Published var isLoadingRoster: Bool = false
+    @Published private(set) var rosterPhase = LoadPhase.pending
 
     /// Currently-injured players for the favorite team, sorted by
     /// severity ascending (Day-To-Day → 10-Day IL → 15-Day IL →
@@ -102,7 +102,8 @@ final class HomeViewModel: ObservableObject {
     /// award type. Loaded alongside `teamHistory`; empty before the
     /// first fetch or when the franchise has no winners on record.
     @Published var teamAwards: [TeamAwardGroup] = []
-    @Published var isLoadingHistory: Bool = false
+    @Published private(set) var historyPhase = LoadPhase.pending
+    @Published private(set) var awardsPhase = LoadPhase.pending
 
     /// Team news (MLB.com RSS). Nice-to-have: a failed/empty fetch leaves
     /// this empty and the Home section hides itself rather than erroring.
@@ -207,6 +208,7 @@ final class HomeViewModel: ObservableObject {
             teamLeaders = nil; roster = []; injuredPlayers = []; injuredPlayersResolved = [:]
             teamHistory = []; teamPostseason = []; teamAwards = []; news = []
             endedLocally = []
+            rosterPhase = .pending; historyPhase = .pending; awardsPhase = .pending
         }
         shownTeamId = bdlTeamId
     }
@@ -686,7 +688,8 @@ final class HomeViewModel: ObservableObject {
         )
         let (b, p) = await (batting, pitching)
         guard isShowing(bdlTeamId) else { return }
-        teamLeaders = TeamLeaders(batting: b, pitching: p)
+        // A failed refresh keeps the leaders already on screen.
+        teamLeaders = TeamLeaders(batting: b ?? teamLeaders?.batting, pitching: p ?? teamLeaders?.pitching)
         isLoadingLeaders = false
     }
 
@@ -716,32 +719,33 @@ final class HomeViewModel: ObservableObject {
         leagueNews = Array(NewsArticle.deduplicated(raw).prefix(10))
     }
 
+    /// nil when no stat has rows and at least one request failed.
     nonisolated private static func fetchLeaderGroups(
         stats: [String], year: Int, playerType: String,
         team: String, api: APIClient,
-    ) async -> [StatLeaderGroup] {
-        await withTaskGroup(of: (Int, StatLeaderGroup?).self) { group in
+    ) async -> [StatLeaderGroup]? {
+        await withTaskGroup(of: (Int, [LeaderCard]?).self) { group in
             for (i, stat) in stats.enumerated() {
                 let capturedStat = stat
                 let capturedIdx  = i
                 group.addTask {
-                    let cards = await fetchTop3(
+                    let cards = try? await fetchTop3(
                         stat:       capturedStat,
                         year:       year,
                         playerType: playerType,
                         team:       team,
                         api:        api,
                     )
-                    return (capturedIdx,
-                            cards.isEmpty
-                                ? nil
-                                : StatLeaderGroup(stat: capturedStat, cards: cards))
+                    return (capturedIdx, cards)
                 }
             }
             var pairs: [(Int, StatLeaderGroup)] = []
-            for await (i, g) in group {
-                if let g { pairs.append((i, g)) }
+            var failed = false
+            for await (i, cards) in group {
+                guard let cards else { failed = true; continue }
+                if !cards.isEmpty { pairs.append((i, StatLeaderGroup(stat: stats[i], cards: cards))) }
             }
+            if failed && pairs.isEmpty { return nil }
             return pairs.sorted { $0.0 < $1.0 }.map { $0.1 }
         }
     }
@@ -749,17 +753,15 @@ final class HomeViewModel: ObservableObject {
     nonisolated private static func fetchTop3(
         stat: String, year: Int, playerType: String,
         team: String, api: APIClient,
-    ) async -> [LeaderCard] {
+    ) async throws -> [LeaderCard] {
         // No ERA IP-floor walk in the top-3 path: surfacing three
         // candidates with their actual values lets the user spot
         // tiny-sample outliers themselves. The backend's pro-rated
         // qualifier still applies; this is just a different shape.
-        let outer = try? await api.getLeaderboard(
+        let candidates = try await api.getLeaderboard(
             stat: stat, year: year, playerType: playerType,
             team: team, limit: 3,
-        )
-        let inner: LeaderboardResponse? = outer ?? nil
-        let candidates = inner?.leaders ?? []
+        )?.leaders ?? []
         return candidates.map {
             LeaderCard(stat: stat, value: $0.value, player: $0.player)
         }
@@ -769,14 +771,15 @@ final class HomeViewModel: ObservableObject {
     /// `bdlTeamId` — the page's team, which on Home is the favourite (same
     /// Lahman code resolution the hero-card team-leaders fetch uses). Used
     /// by the See-All sheet — returns an empty list when the Lahman code
-    /// can't be resolved or the backend ships no qualifying rows. It read
+    /// can't be resolved or the backend ships no qualifying rows, and nil when
+    /// the request failed. It read
     /// the favourite itself until every team had a page. ERA does NOT get the special IP-floor walk
     /// the top-1 card path uses; a 10-row list surfaces the leaders
     /// at a glance and the user can judge minimums in-context.
     func loadTeamLeaderboard(
         bdlTeamId: Int, stat: String, playerType: String, mode: String = "season",
         year: Int? = nil, yearFrom: Int? = nil, yearTo: Int? = nil,
-    ) async -> [LeaderCard] {
+    ) async -> [LeaderCard]? {
         guard let lahmanCode = bdlToLahmanTeamId[bdlTeamId] else {
             return []
         }
@@ -787,17 +790,15 @@ final class HomeViewModel: ObservableObject {
         let resolvedYear: Int? = mode == "season"
             ? (year ?? CurrentSeason.year)
             : nil
-        let outer = try? await api.getLeaderboard(
+        let answer = await answered { try await self.api.getLeaderboard(
             stat: stat, year: resolvedYear,
             playerType: playerType,
             mode: mode,
             team: lahmanCode,
             yearFrom: yearFrom, yearTo: yearTo,
             limit: 10,
-        )
-        let inner: LeaderboardResponse? = outer ?? nil
-        let candidates = inner?.leaders ?? []
-        return candidates.map {
+        )?.leaders ?? [] }
+        return answer?.map {
             LeaderCard(stat: stat, value: $0.value, player: $0.player, year: $0.year)
         }
     }
@@ -813,9 +814,14 @@ final class HomeViewModel: ObservableObject {
     /// filtered out — those Old NL / AA / NA rows are noise for a
     /// modern Home-tab card.
     func loadTeamHistory(bdlTeamId: Int) async {
-        guard let lahmanCode = bdlToLahmanTeamId[bdlTeamId] else { return }
-        isLoadingHistory = true
-        async let historyTask    = (try? await api.getTeamHistory(teamId: lahmanCode)) ?? nil
+        guard let lahmanCode = bdlToLahmanTeamId[bdlTeamId] else {
+            historyPhase = .loaded
+            awardsPhase = .loaded
+            return
+        }
+        if historyPhase == .failed { historyPhase = .pending }
+        // nil only when the request failed; a 404 is a loaded "none".
+        async let historyTask    = answered { try await self.api.getTeamHistory(teamId: lahmanCode)?.history ?? [] }
         async let postseasonTask = (try? await api.getTeamPostseason(teamId: lahmanCode)) ?? nil
         // Awards load alongside history — same Lahman code, same
         // trigger, fetched concurrently with the two above.
@@ -823,24 +829,37 @@ final class HomeViewModel: ObservableObject {
         let (historyResp, postResp, _) = await (historyTask, postseasonTask, awardsTask)
         guard isShowing(bdlTeamId) else { return }
 
-        let rows = (historyResp?.history ?? [])
-            .filter { ($0.year ?? 0) >= 1900 }
-            .sorted { ($0.year ?? 0) > ($1.year ?? 0) }
-        self.teamHistory   = rows
-        self.teamPostseason = postResp?.postseason ?? []
-        self.isLoadingHistory = false
+        if let historyResp {
+            teamHistory = historyResp
+                .filter { ($0.year ?? 0) >= 1900 }
+                .sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+            historyPhase = .loaded
+        } else if historyPhase != .loaded {
+            historyPhase = .failed
+        }
+        if let postResp { teamPostseason = postResp.postseason ?? [] }
     }
 
     /// Fetch the franchise's major-award winners (grouped by award
     /// type, year-desc within each group) and surface them on
-    /// `teamAwards`. `teamId` is the Lahman code (e.g. "LAN"). A 404
-    /// or network failure leaves the list empty — the Awards section
-    /// just renders its empty state.
+    /// `teamAwards`. `teamId` is the Lahman code (e.g. "LAN"). A 404 leaves
+    /// the list empty; a failed request says so (`awardsPhase`).
     func loadTeamAwards(teamId: String) async {
-        let resp = (try? await api.getTeamAwards(teamId: teamId)) ?? nil
+        if awardsPhase == .failed { awardsPhase = .pending }
+        let awards = await answered { try await self.api.getTeamAwards(teamId: teamId)?.awards ?? [] }
         // Keyed by Lahman code; dropped if the page has moved to another team meanwhile.
         if let shown = shownTeamId, bdlToLahmanTeamId[shown] != teamId { return }
-        self.teamAwards = resp?.awards ?? []
+        if let awards {
+            teamAwards = awards
+            awardsPhase = .loaded
+        } else if awardsPhase != .loaded {
+            awardsPhase = .failed
+        }
+    }
+
+    /// The answer, or nil when the request failed.
+    private func answered<T>(_ fetch: () async throws -> T) async -> T? {
+        do { return try await fetch() } catch { return nil }
     }
 
     // MARK: - Injuries
@@ -913,11 +932,16 @@ final class HomeViewModel: ObservableObject {
     /// doesn't map still appear, with an empty stat line — the UI shows them
     /// as "—" rather than dropping them.
     func loadRoster(bdlTeamId: Int) async {
-        isLoadingRoster = true
-        let players = Self.rosterPlayers(await teamRoster(bdlTeamId)?.players ?? [])
+        if rosterPhase == .failed { rosterPhase = .pending }
+        let response = await teamRoster(bdlTeamId)
         guard isShowing(bdlTeamId) else { return }
-        self.roster = players
-        isLoadingRoster = false
+        // A failed refresh keeps the roster already on screen.
+        if let response {
+            roster = Self.rosterPlayers(response.players ?? [])
+            rosterPhase = .loaded
+        } else if rosterPhase != .loaded {
+            rosterPhase = .failed
+        }
     }
 
     nonisolated static func rosterPlayers(_ entries: [TeamRosterEntry]) -> [RosterPlayer] {
@@ -1042,8 +1066,9 @@ struct StatLeaderGroup: Identifiable, Hashable {
 }
 
 struct TeamLeaders: Hashable {
-    let batting:  [StatLeaderGroup]
-    let pitching: [StatLeaderGroup]
+    /// nil when there is nothing to show because a request failed.
+    let batting:  [StatLeaderGroup]?
+    let pitching: [StatLeaderGroup]?
 }
 
 struct FavoritePlayerDisplay: Identifiable, Hashable {

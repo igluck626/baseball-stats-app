@@ -168,6 +168,7 @@ struct GameLeadersCard: View {
         Text("GAME LEADERS")
             .font(.caption.weight(.bold))
             .tracking(0.8)
+            .accessibilityAddTraits(.isHeader)
             .foregroundStyle(.secondary)
     }
 

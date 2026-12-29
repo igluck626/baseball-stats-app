@@ -173,7 +173,7 @@ struct LeagueRankingsCard: View {
     private var loadingBody: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("League Rankings").font(.headline)
+                Text("League Rankings").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 ProgressView().controlSize(.small)
             }
@@ -188,7 +188,7 @@ struct LeagueRankingsCard: View {
     private var loadedBody: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("League Rankings").font(.headline)
+                Text("League Rankings").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
             }
             .padding(.horizontal, 14)

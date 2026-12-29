@@ -523,6 +523,7 @@ struct PlayerProfileScreen: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(player.name)
                     .font(.title2.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     // This one line's own position, not a scroll-position
@@ -1340,7 +1341,7 @@ struct PlayerProfileScreen: View {
 
     private func gridHeader(title: String, subtitle: String?, liveBadge: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             if liveBadge {
                 LiveBadge()
             }
@@ -2734,10 +2735,7 @@ private struct BattingCareerScrollableHeader: View {
             if visible.contains("CS")   { CareerHeaderCell(label: "CS",   width: BattingCareerColumn.cs,      alignment: .trailing, sort: $sort) }
             if visible.contains("BB")   { CareerHeaderCell(label: "BB",   width: BattingCareerColumn.bb,      alignment: .trailing, sort: $sort) }
             if visible.contains("SO")   { CareerHeaderCell(label: "SO",   width: BattingCareerColumn.so,      alignment: .trailing, sort: $sort) }
-            // Visible header text remains "BA" (baseball convention)
-            // but the sort key is "AVG" — matches the visible/leaders
-            // dict keys used elsewhere in the row.
-            if visible.contains("AVG")  { CareerHeaderCell(label: "BA",   sortKey: "AVG", width: BattingCareerColumn.ba,    alignment: .trailing, sort: $sort) }
+            if visible.contains("AVG")  { CareerHeaderCell(label: "AVG",  width: BattingCareerColumn.ba,    alignment: .trailing, sort: $sort) }
             if visible.contains("OBP")  { CareerHeaderCell(label: "OBP",  width: BattingCareerColumn.obp,     alignment: .trailing, sort: $sort) }
             if visible.contains("SLG")  { CareerHeaderCell(label: "SLG",  width: BattingCareerColumn.slg,     alignment: .trailing, sort: $sort) }
             if visible.contains("OPS")  { CareerHeaderCell(label: "OPS",  width: BattingCareerColumn.ops,     alignment: .trailing, sort: $sort) }
@@ -3772,7 +3770,7 @@ private struct MultiYearSummarySheet: View {
     private var cols: [String] {
         showingBatting
             ? ["WAR","oWAR","dWAR","G","PA","AB","R","H","2B","3B","HR","RBI","SB","CS",
-               "BB","SO","BA","OBP","SLG","OPS","OPS+","TB","GIDP","HBP",
+               "BB","SO","AVG","OBP","SLG","OPS","OPS+","TB","GIDP","HBP",
                "SH","SF","IBB"]
             : ["WAR","W","L","W-L%","ERA","G","GS","GF","CG","SHO","SV",
                "IP","H","R","ER","HR","BB","IBB","SO","HBP","BK","WP","BF",
@@ -5387,7 +5385,7 @@ private struct PostseasonBattingTable: View {
     private static let columns: [(String, CGFloat)] = [
         ("G", C.g), ("PA", C.pa), ("AB", C.ab), ("R", C.r), ("H", C.h), ("2B", C.doubles),
         ("3B", C.triples), ("HR", C.hr), ("RBI", C.rbi), ("SB", C.sb), ("BB", C.bb), ("SO", C.so),
-        ("BA", C.ba), ("OBP", C.obp), ("SLG", C.slg), ("OPS", C.ops),
+        ("AVG", C.ba), ("OBP", C.obp), ("SLG", C.slg), ("OPS", C.ops),
     ]
 
     private func values(_ t: PostseasonBattingTotals) -> [String] {
@@ -5561,8 +5559,8 @@ struct PostseasonSeasonSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
                 }
             }
         }

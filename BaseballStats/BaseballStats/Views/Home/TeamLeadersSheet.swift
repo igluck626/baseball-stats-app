@@ -37,6 +37,7 @@ struct TeamLeadersSheet: View {
     @State private var stat: String = LeaderboardsViewModel.defaultBattingStat
     @State private var leaders: [LeaderCard] = []
     @State private var isLoading: Bool = false
+    @State private var failed: Bool = false
 
     /// Season / All-Time / Career, reusing the main Leaders tab's enum so
     /// the two screens stay identical (same labels, same API mode strings).
@@ -98,10 +99,10 @@ struct TeamLeadersSheet: View {
                     if mode.usesYear { yearMenu }
                 }
                 // Two buttons, not one shared capsule: the year is easy to miss
-                // and hit Close instead.
+                // and hit Done instead.
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
             // Profiles push onto the sheet's own nav stack — back
@@ -239,6 +240,8 @@ struct TeamLeadersSheet: View {
                 ProgressView()
                 Spacer()
             }
+        } else if failed && leaders.isEmpty {
+            LoadFailedView(title: "Couldn't load leaders") { await load() }
         } else if leaders.isEmpty {
             VStack(spacing: 6) {
                 Spacer()
@@ -329,16 +332,27 @@ struct TeamLeadersSheet: View {
 
     private static let baseballRed = Color(red: 0.8, green: 0.1, blue: 0.1)
 
+    private struct Request: Equatable {
+        let role: Role, stat: String, mode: LeaderboardsViewModel.Mode, year: Int
+    }
+
     private func load() async {
         isLoading = true
+        failed = false
+        let asked = Request(role: role, stat: stat, mode: mode, year: year)
         let playerType: String = role == .batting ? "batter" : "pitcher"
-        leaders = await vm.loadTeamLeaderboard(
+        let cards = await vm.loadTeamLeaderboard(
             bdlTeamId: entry.bdlTeamId, stat: stat, playerType: playerType,
             mode: mode.rawValue,
             // Year applies only in Season mode; all-time / career run
             // unbounded over the full franchise history.
             year: mode.usesYear ? year : nil,
         )
+        // An answer for controls that have since changed is dropped; the load
+        // for the current ones finishes the job.
+        guard asked == Request(role: role, stat: stat, mode: mode, year: year) else { return }
+        leaders = cards ?? []
+        failed = cards == nil
         isLoading = false
     }
 

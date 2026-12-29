@@ -378,7 +378,8 @@ final class LeaderboardsViewModel: ObservableObject {
     /// Distinguishes "first page" from "load more" by comparing the
     /// limit to `initialLimit`, so the view can show a row spinner for
     /// pagination instead of the big center spinner.
-    func load() async {
+    func load(keepsRows: Bool = false) async {
+        let token = commitToken
         let loadingMore = displayedLimit > Self.initialLimit
         if loadingMore {
             isLoadingMore = true
@@ -410,15 +411,23 @@ final class LeaderboardsViewModel: ObservableObject {
             )
             // A load replaced by a newer one (`.task(id:)` cancels it) publishes nothing — its "cancelled" error
             // used to flash "Couldn't load" until the new answer came (pre-release audit, 2026-12-01).
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, token == commitToken else { return }
             entries = Self.dedupe(response?.leaders ?? [])
         } catch {
-            guard !Task.isCancelled else { return }
-            self.error = error.localizedDescription
-            entries = []
+            guard !Task.isCancelled, token == commitToken else { return }
+            if !keepsRows || entries.isEmpty {
+                self.error = error.localizedDescription
+                entries = []
+            }
         }
         isLoading = false
         isLoadingMore = false
+    }
+
+    /// Pull to refresh. Runs in its own task, so the pull ending early can't
+    /// cancel it, and a failure keeps the rows on screen.
+    func refresh() async {
+        await Task { await load(keepsRows: true) }.value
     }
 
     /// Drop any (player_id, year) collisions from the server response,

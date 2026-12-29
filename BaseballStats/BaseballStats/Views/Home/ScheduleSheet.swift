@@ -56,7 +56,7 @@ struct ScheduleSheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
             .stackDestinations(BoxScoreContext(
@@ -82,10 +82,8 @@ struct ScheduleSheet: View {
                 .controlSize(.large)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let err = vm.error, vm.gamesByMonth.isEmpty {
-            ContentUnavailableView {
-                Label("Schedule unavailable", systemImage: "calendar.badge.exclamationmark")
-            } description: {
-                Text(err)
+            LoadFailedView(title: "Couldn't load the schedule", message: err) {
+                await vm.load(bdlTeamId: favorite.bdlTeamId)
             }
         } else if vm.gamesByMonth.isEmpty {
             ContentUnavailableView {
@@ -168,6 +166,7 @@ struct ScheduleSheet: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(teamColor.readableTeamText(dark: colorScheme == .dark))
                 .tracking(0.8)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
         }
         .padding(.horizontal, 16)

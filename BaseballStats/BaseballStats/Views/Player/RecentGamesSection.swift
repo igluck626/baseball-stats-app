@@ -107,7 +107,7 @@ struct RecentGamesSection: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Recent Games").font(.headline)
+            Text("Recent Games").font(.headline).accessibilityAddTraits(.isHeader)
             Spacer()
         }
     }

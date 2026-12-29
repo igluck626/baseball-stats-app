@@ -17,6 +17,8 @@ struct RosterSheet: View {
     let entry: MLBTeamCatalog.Entry
     let roster: [RosterPlayer]
     let isLoading: Bool
+    let failed: Bool
+    let retry: () async -> Void
 
     /// Passed explicitly (not `@EnvironmentObject`) because environment objects
     /// don't reliably cross the `.sheet` boundary — the same reason
@@ -122,7 +124,7 @@ struct RosterSheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
             // Profiles push onto the sheet's own nav stack — back
@@ -147,6 +149,8 @@ struct RosterSheet: View {
                 ProgressView()
                 Spacer()
             }
+        } else if failed && roster.isEmpty {
+            LoadFailedView(title: "Couldn't load the roster", retry: retry)
         } else {
             ScrollView {
                 VStack(spacing: 0) {
@@ -229,6 +233,7 @@ struct RosterSheet: View {
                 Text(sectionTitle(group))
                     .font(.caption.weight(.bold))
                     .tracking(0.8)
+                    .accessibilityAddTraits(.isHeader)
                     .foregroundStyle(headerTint)
             }
             Divider().overlay(Color(.systemGray4))

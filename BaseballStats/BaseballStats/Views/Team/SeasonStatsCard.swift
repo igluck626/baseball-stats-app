@@ -80,6 +80,7 @@ struct SeasonStatsCard: View {
             Text(title.uppercased())
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 6)
             ForEach(Array(shown.enumerated()), id: \.element) { i, key in
                 row(key: key, stat: team.stats[key]!)

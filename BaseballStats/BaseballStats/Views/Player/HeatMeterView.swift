@@ -201,7 +201,7 @@ struct HeatInfoSheet: View {
             .navigationTitle("Hot & Cold")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }

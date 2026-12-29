@@ -192,11 +192,11 @@ struct PostseasonBracketView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't Load Playoffs", systemImage: "exclamationmark.triangle")
+                Label("Couldn't load playoffs", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Retry") { Task { await vm.loadAvailable() } }
+                Button("Try Again") { Task { await vm.loadAvailable() } }
                     .buttonStyle(.borderedProminent)
             }
         case .loaded:
@@ -215,17 +215,17 @@ struct PostseasonBracketView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't Load Champions", systemImage: "exclamationmark.triangle")
+                Label("Couldn't load champions", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Retry") { Task { await vm.loadChampions() } }
+                Button("Try Again") { Task { await vm.loadChampions() } }
                     .buttonStyle(.borderedProminent)
             }
         case .loaded(let champions):
             if champions.isEmpty {
                 ContentUnavailableView {
-                    Label("No Champions", systemImage: "trophy")
+                    Label("No champions", systemImage: "trophy")
                 } description: {
                     Text("No World Series results are available.")
                 }
@@ -246,7 +246,7 @@ struct PostseasonBracketView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't Load Bracket", systemImage: "exclamationmark.triangle")
+                Label("Couldn't load bracket", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
@@ -389,7 +389,7 @@ private struct PostseasonListView: View {
     var body: some View {
         if series.isEmpty {
             ContentUnavailableView {
-                Label("No Postseason", systemImage: "calendar.badge.exclamationmark")
+                Label("No postseason", systemImage: "calendar.badge.exclamationmark")
             } description: {
                 Text("No postseason series recorded for \(String(year)).")
             }

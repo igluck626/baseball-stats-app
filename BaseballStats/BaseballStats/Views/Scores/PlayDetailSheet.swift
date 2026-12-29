@@ -114,6 +114,7 @@ struct PlayDetailSheet: View {
             Text("PITCHES")
                 .font(.caption.weight(.bold))
                 .tracking(0.8)
+                .accessibilityAddTraits(.isHeader)
                 .foregroundStyle(.secondary)
             ForEach(Array(detail.pitches.enumerated()), id: \.offset) { i, p in
                 let marked = (i == detail.highlightIndex)

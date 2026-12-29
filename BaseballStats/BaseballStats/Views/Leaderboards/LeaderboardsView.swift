@@ -70,7 +70,7 @@ struct LeaderboardsView: View {
                 backgroundGradient
                 content
             }
-            .navigationTitle("Leaderboards")
+            .navigationTitle("Leaders")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .stackDestinations(BoxScoreContext(
@@ -461,6 +461,7 @@ struct LeaderboardsView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .refreshable { await viewModel.refresh() }
         .readableListWidth()
     }
 
@@ -496,7 +497,7 @@ struct LeaderboardsView: View {
 
     private func errorState(_ message: String) -> some View {
         ContentUnavailableView {
-            Label("Couldn't load leaderboard", systemImage: "exclamationmark.triangle")
+            Label("Couldn't load leaders", systemImage: "exclamationmark.triangle")
         } description: {
             Text(message)
         } actions: {

@@ -168,7 +168,7 @@ struct AllTimeRankingsCard: View {
     private var loadingBody: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("All-Time Rankings").font(.headline)
+                Text("All-Time Rankings").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 ProgressView().controlSize(.small)
             }
@@ -183,7 +183,7 @@ struct AllTimeRankingsCard: View {
     private var loadedBody: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("All-Time Rankings").font(.headline)
+                Text("All-Time Rankings").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
             }
             .padding(.horizontal, 14)

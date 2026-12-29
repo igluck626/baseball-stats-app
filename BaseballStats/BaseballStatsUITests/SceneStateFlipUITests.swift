@@ -125,7 +125,7 @@ final class SceneStateFlipUITests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH 'Rank '")).firstMatch.label
         let name = try XCTUnwrap(rowLabel.components(separatedBy: ", ").dropFirst().first, "no player name in the row")
         firstRow.tap()
-        let leadersRoot = app.navigationBars["Leaderboards"]
+        let leadersRoot = app.navigationBars["Leaders"]
         XCTAssertTrue(app.staticTexts[name].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(leadersRoot.waitForNonExistence(timeout: 10), "the profile didn't open")
 

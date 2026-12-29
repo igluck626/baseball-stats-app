@@ -72,7 +72,7 @@ struct InjuryReportSheet: View {
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Close") { dismiss() }
+                        Button("Done") { dismiss() }
                     }
                 }
                 // Profiles push onto the sheet's own nav stack — back
@@ -129,6 +129,7 @@ struct InjuryReportSheet: View {
             Text(label)
                 .font(.caption.weight(.bold))
                 .tracking(0.8)
+                .accessibilityAddTraits(.isHeader)
                 .foregroundStyle(.primary)
             Divider()
         }

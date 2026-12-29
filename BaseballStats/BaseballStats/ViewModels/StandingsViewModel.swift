@@ -22,10 +22,14 @@ final class StandingsViewModel: ObservableObject {
     @Published var alStandings: [String: [TeamStanding]] = [:]
     @Published var nlStandings: [String: [TeamStanding]] = [:]
     /// Wildcard race per league — all non-division-leader teams sorted
-    /// by win_pct desc. The Standings view highlights the top 3 as
-    /// "in" via the rank position; everything below is "out / chasing."
+    /// by win_pct desc. `wildcardHolders` says which are in.
     @Published var alWildcard: [TeamStanding] = []
     @Published var nlWildcard: [TeamStanding] = []
+    /// Every club that played in the shown past season's postseason. nil for
+    /// the current season, and until (or unless) that answer arrives.
+    @Published private(set) var postseasonTeams: Set<String>?
+    /// The year `postseasonTeams` answers for.
+    private var postseasonYear: Int?
     @Published var selectedYear: Int
     @Published var isLoading = false
     @Published var error: String?
@@ -126,6 +130,16 @@ final class StandingsViewModel: ObservableObject {
     ///   spinner flash and a table that empties on one dropped request — both
     ///   worse than the staleness the refresh exists to fix.
     func loadStandings(quiet: Bool = false) async {
+        await loadStandings(quiet: quiet, commitOrder: !quiet)
+    }
+
+    /// Pull to refresh: the user asked, so rows may reorder, but a failure
+    /// keeps the table. In its own task, so the pull can't cancel it.
+    func refresh() async {
+        await Task { await loadStandings(quiet: true, commitOrder: true) }.value
+    }
+
+    private func loadStandings(quiet: Bool, commitOrder: Bool) async {
         // ⚠️ AN ANSWER FOR ANOTHER YEAR IS DROPPED. A quick year change — or a 90-second quiet tick
         // started under the old year — used to land last and put the old year's table under the new
         // year's label (pre-release audit, 2026-12-01). The load for the year now picked finishes
@@ -138,6 +152,7 @@ final class StandingsViewModel: ObservableObject {
         do {
             let response = try await api.getStandings(year: year)
             guard year == selectedYear else { return }
+            if postseasonYear != year { postseasonTeams = nil; postseasonYear = year }
             if year == Self.currentYear {
                 currentYearGamesPlayed = (response?.standings ?? [])
                     .contains { ($0.W ?? 0) + ($0.L ?? 0) > 0 }
@@ -158,15 +173,44 @@ final class StandingsViewModel: ObservableObject {
             }
         }
         if !quiet { isLoading = false }
+        // After the table, so a slow answer only delays the shading.
+        if postseasonTeams == nil {
+            let playedOn = await Self.postseasonTeams(year: year, api: api)
+            guard year == selectedYear else { return }
+            postseasonTeams = playedOn
+        }
         // Overlay today's not-yet-official results once the standings
         // (and their `last_updated` cutoff) have landed.
         //
-        // ⚠️ `quiet` IS EXACTLY THE USER-INITIATED TEST, which is why the order
-        // hangs off it rather than a second flag that could drift out of step.
-        // `quiet: false` is every load a person caused — the `.task` on tab
-        // entry, pull to refresh, and a year change; `quiet: true` is only the
+        // `commitOrder` is every load a person caused — the `.task` on tab
+        // entry, pull to refresh, and a year change; without it, this is the
         // 90-second `periodicRefresh` tick.
-        await loadTodayAdjustments(commitOrder: !quiet)
+        await loadTodayAdjustments(commitOrder: commitOrder)
+    }
+
+    /// The first season with wild cards in the standings.
+    static let firstWildcardYear = 1994
+
+    /// Who played in a past season's postseason, from its series. nil for the
+    /// current season, before wild cards, and when the request fails.
+    nonisolated private static func postseasonTeams(year: Int, api: APIClient) async -> Set<String>? {
+        guard year >= firstWildcardYear, year < CurrentSeason.year,
+              let series = try? await api.getPostseason(year: year).series else { return nil }
+        return Set(series.flatMap { [$0.winner, $0.loser] })
+    }
+
+    /// The clubs in one league's wild-card list that hold (or held) a spot.
+    ///
+    /// A past season asks who actually played on: the number of spots changed
+    /// (one to 2011, two to 2021, 2020's eight-team field, three since), and a
+    /// tie on record can't say who got in. Unknown marks nobody. The current
+    /// season uses the clinch marks once all three are set, else the top three.
+    static func wildcardHolders(_ contenders: [TeamStanding], year: Int,
+                                postseasonTeams: Set<String>?) -> Set<String> {
+        let ids = contenders.compactMap(\.team_id)
+        guard year == currentYear else { return postseasonTeams?.intersection(ids) ?? [] }
+        let clinched = contenders.filter { ClinchMark($0.clinch_indicator) == .wildCard }.compactMap(\.team_id)
+        return Set(clinched.count == 3 ? clinched : Array(ids.prefix(3)))
     }
 
     /// Fold today's already-final games into a per-team W/L delta keyed

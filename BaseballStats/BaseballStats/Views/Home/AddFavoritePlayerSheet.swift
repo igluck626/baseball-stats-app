@@ -53,6 +53,8 @@ struct AddFavoritePlayerSheet: View {
             } description: {
                 Text("Type at least 2 characters to find a player.")
             }
+        } else if vm.errorMessage != nil && vm.results.isEmpty {
+            LoadFailedView(title: "Couldn't search") { await vm.search() }
         } else if vm.results.isEmpty {
             ContentUnavailableView.search(text: trimmed)
         } else {

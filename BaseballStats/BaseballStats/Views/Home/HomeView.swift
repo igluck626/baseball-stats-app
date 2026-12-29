@@ -254,6 +254,7 @@ struct TeamPageLayout<Extra: View>: View {
                     isLoading:   vm.isLoadingLeaders,
                     tint:        tint,
                     onSeeAll:    { showingLeadersSheet = true },
+                    onRetry:     { await vm.loadTeamLeaders(bdlTeamId: entry.bdlTeamId) },
                     onTapPlayer: { player in
                         path.wrappedValue.append(player)
                     },
@@ -335,7 +336,9 @@ struct TeamPageLayout<Extra: View>: View {
         RosterSheet(
             entry:      entry,
             roster:     vm.roster,
-            isLoading:  vm.isLoadingRoster,
+            isLoading:  vm.rosterPhase == .pending,
+            failed:     vm.rosterPhase == .failed,
+            retry:      { await vm.loadRoster(bdlTeamId: entry.bdlTeamId) },
             navigation: navigation,
             liveStore:  liveStore,
         )
@@ -368,7 +371,6 @@ struct TeamPageLayout<Extra: View>: View {
             vm:               vm,
             history:          vm.teamHistory,
             postseasonByYear: vm.postseasonByYear,
-            isLoading:        vm.isLoadingHistory,
             navigation:       navigation,
             liveStore:        liveStore,
         )
@@ -1342,6 +1344,7 @@ struct HomeSectionHeader<Trailing: View>: View {
                 .frame(width: 4, height: 18)
             Text(title)
                 .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }
@@ -1468,7 +1471,7 @@ enum HomeGameUtils {
     private static let shortDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.timeZone = .current
-        f.dateFormat = "EEE MMM d"
+        f.dateFormat = "EEE, MMM d"
         return f
     }()
 }
@@ -1485,6 +1488,7 @@ private struct TeamLeadersSection: View {
     let isLoading: Bool
     let tint: Color
     let onSeeAll: () -> Void
+    let onRetry: () async -> Void
     let onTapPlayer: (PlayerSearchResult) -> Void
 
     enum Role: String, Hashable { case batting, pitching }
@@ -1513,10 +1517,21 @@ private struct TeamLeadersSection: View {
                 }
                 .pickerStyle(.segmented)
 
-                if isLoading && leaders == nil {
+                let loaded = role == .batting ? leaders?.batting : leaders?.pitching
+                if loaded == nil && (isLoading || leaders == nil) {
                     loadingRows
+                } else if loaded == nil {
+                    VStack(spacing: 10) {
+                        Text("Couldn't load leaders")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await onRetry() } }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
                 } else {
-                    let groups = (role == .batting ? leaders?.batting : leaders?.pitching) ?? []
+                    let groups = loaded ?? []
                     if groups.isEmpty {
                         Text("No leaders yet")
                             .font(.caption)
