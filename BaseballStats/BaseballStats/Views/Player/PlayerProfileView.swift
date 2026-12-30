@@ -164,10 +164,10 @@ struct PlayerProfileScreen: View {
     /// only closes the sheet — the selection stays intact and the
     /// floating Compare bar remains visible, ready to re-open with
     /// the same set or to be modified by toggling more rows.
-    @State private var showingCompareSheet: Bool = false
+    @State private var showingTotalsSheet: Bool = false
 
     /// Drives the cross-PLAYER comparison sheet (distinct from the
-    /// same-player multi-season `showingCompareSheet` above). Opened from
+    /// same-player multi-season `showingTotalsSheet` above). Opened from
     /// the Career toolbar's "Compare" button, seeded with this player on
     /// whichever side (batting/pitching) is being viewed.
     @State private var showingPlayerCompare: Bool = false
@@ -417,13 +417,13 @@ struct PlayerProfileScreen: View {
                     .zIndex(2)
             }
 
-            // Floating Compare bar pinned to the bottom of the
+            // Floating Totals bar pinned to the bottom of the
             // career tab. Appears whenever 2+ rows are selected and
-            // the Career tab is on-screen. Tapping Compare presents
+            // the Career tab is on-screen. Tapping Totals presents
             // the aggregate sheet; Clear empties the set (which
             // also hides the bar).
             if selectedTab == .career && selectedSeasons.count >= 2 {
-                compareBar
+                totalsBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(0)
             }
@@ -457,7 +457,7 @@ struct PlayerProfileScreen: View {
         // dismissal (drag-down or in-sheet X) just closes the sheet
         // and leaves `selectedSeasons` untouched; the user clears
         // selection via the Clear button on the floating bar.
-        .sheet(isPresented: $showingCompareSheet) {
+        .sheet(isPresented: $showingTotalsSheet) {
             MultiYearSummarySheet(
                 showingBatting:  showingBatting,
                 battingSeasons:  viewModel.careerBatting?.seasons ?? [],
@@ -465,12 +465,13 @@ struct PlayerProfileScreen: View {
                 selectedYears:   selectedSeasons,
                 tint:            selectionTint
             )
-            .presentationDetents([.height(320)])
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(MultiYearSummarySheet.height)])
             .presentationDragIndicator(.visible)
-            // On iPad the 320pt detent doesn't apply, and a full form sheet
-            // around a 320pt card left most of it empty. Form width, height
+            // On iPad the fixed detent doesn't apply, and a full form sheet
+            // around a short card left most of it empty. Form width, height
             // fitted to the card. A phone ignores this and keeps the detent.
             .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+            .presentationBackground(.regularMaterial)
         }
         // Cross-player comparison, seeded with this player on the side
         // currently being viewed (two-way players join the right career).
@@ -516,32 +517,41 @@ struct PlayerProfileScreen: View {
 
     /// Glass bar that floats above the bottom of the screen when 2+
     /// Career-tab rows are selected. "{N} seasons selected" label on
-    /// the leading edge, Clear + Compare buttons on the trailing.
-    private var compareBar: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(selectionTint)
-                .frame(width: 8, height: 8)
-            Text("\(selectedSeasons.count) seasons selected")
-                .font(.subheadline.weight(.medium))
-            Spacer()
-            Button("Clear") {
-                selectedSeasons.removeAll()
+    /// the leading edge, Clear + Totals buttons on the trailing.
+    private var totalsBar: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(selectionTint)
+                    .frame(width: 8, height: 8)
+                // One line at the accessibility sizes, where two cover the table.
+                Text("\(selectedSeasons.count) seasons\(typeSize.isAccessibilitySize ? "" : " selected")")
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityLabel("\(selectedSeasons.count) seasons selected")
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Button {
-                showingCompareSheet = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text("Compare")
-                    Image(systemName: "arrow.right")
-                        .font(.caption.weight(.semibold))
+            HStack(spacing: 10) {
+                Button("Clear") {
+                    selectedSeasons.removeAll()
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button {
+                    showingTotalsSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Totals")
+                        Image(systemName: "arrow.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(selectionTint)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .tint(selectionTint)
+            .fixedSize()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -1587,7 +1597,7 @@ struct PlayerProfileScreen: View {
             // .sheet path is intentionally gone.
             VStack(alignment: .leading, spacing: 10) {
                 careerToolbar
-                leaderLegend
+                leaderLegend(seasons: seasons.count)
                 if typeSize.isAccessibilitySize {
                     largeBattingCareer(seasons: seasons, totals: career.career_totals)
                 } else {
@@ -1617,7 +1627,7 @@ struct PlayerProfileScreen: View {
                   let seasons = career.seasons, !seasons.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 careerToolbar
-                leaderLegend
+                leaderLegend(seasons: seasons.count)
                 if typeSize.isAccessibilitySize {
                     largePitchingCareer(seasons: seasons, totals: career.career_totals)
                 } else {
@@ -1697,7 +1707,7 @@ struct PlayerProfileScreen: View {
     /// Capsule entry point to the cross-player comparison, seeded with
     /// this player on the currently-viewed side (batting vs pitching).
     /// Team-tinted to match the page; distinct from the same-player
-    /// multi-season Compare bar that floats at the bottom of the page.
+    /// multi-season Totals bar that floats at the bottom of the page.
     private var comparePlayersButton: some View {
         Button {
             showingPlayerCompare = true
@@ -1723,7 +1733,7 @@ struct PlayerProfileScreen: View {
     /// Compact one-line legend explaining the leader cells. Each sample
     /// renders in its exact cell color — blue for league, gold for majors
     /// — so the legend doubles as a visual cheat sheet.
-    private var leaderLegend: some View {
+    private func leaderLegend(seasons: Int) -> some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 14))
         return layout {
@@ -1733,7 +1743,14 @@ struct PlayerProfileScreen: View {
             Text("Majors leader")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(LeaderTint.gold)
-            if !typeSize.isAccessibilitySize { Spacer() }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            // Nothing else says a season's numbers can be tapped.
+            if seasons > 1 {
+                Text("Tap numbers to total seasons")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)      // each row has the action by name
+            }
         }
         .padding(.horizontal, 4)
     }
@@ -1782,7 +1799,7 @@ struct PlayerProfileScreen: View {
             detail: "Age \(age)", cells: cells, highlight: selected ? selectionTint : nil,
             onTap: year.map { y in { jumpToGameLogs(year: y) } },
             tints: tints, bold: false,
-            numbersAction: year.map { y in (selected ? "Unselect season" : "Select season to compare", { toggleSeasonSelection(y) }) },
+            numbersAction: year.map { y in (selected ? "Unselect season" : "Select season to total", { toggleSeasonSelection(y) }) },
             trailing: chips.isEmpty ? nil : AnyView(chips))
     }
 
@@ -2951,6 +2968,7 @@ private struct BattingCareerFrozenSeasonRow: View {
         }
         .font(.system(size: 11))
         .padding(.leading, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)     // the highlight reaches the numbers' side
         .frame(height: 28)
         .background(careerRowBackground(
             isSelected: isSelected, tint: tint, alternate: alternate
@@ -3100,6 +3118,7 @@ private struct BattingCareerScrollableSeasonRow: View {
         }
         .font(.system(size: 11))
         .padding(.trailing, 12)
+        .frame(maxWidth: .infinity)     // the highlight fills the table's width; the numbers stay put
         .frame(height: 28)
         .background(careerRowBackground(
             isSelected: isSelected, tint: tint, alternate: alternate
@@ -3299,6 +3318,7 @@ private struct PitchingCareerFrozenSeasonRow: View {
         }
         .font(.system(size: 11))
         .padding(.leading, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)     // the highlight reaches the numbers' side
         .frame(height: 28)
         .background(careerRowBackground(
             isSelected: isSelected, tint: tint, alternate: alternate
@@ -3460,6 +3480,7 @@ private struct PitchingCareerScrollableSeasonRow: View {
         }
         .font(.system(size: 11))
         .padding(.trailing, 12)
+        .frame(maxWidth: .infinity)     // the highlight fills the table's width; the numbers stay put
         .frame(height: 28)
         .background(careerRowBackground(
             isSelected: isSelected, tint: tint, alternate: alternate
@@ -4113,7 +4134,24 @@ private func careerRowBackground(
 
 // MARK: - Multi-year selection summary sheet
 
-/// Sheet presented when the user taps Compare on the floating
+/// The picked seasons as runs: "2021, 2024" or "2015–2018, 2021", never a range
+/// that takes in a season nobody picked.
+enum SeasonRuns {
+    static func text(_ years: Set<Int>) -> String {
+        var runs: [ClosedRange<Int>] = []
+        for year in years.sorted() {
+            if let last = runs.last, last.upperBound == year - 1 {
+                runs[runs.count - 1] = last.lowerBound...year
+            } else {
+                runs.append(year...year)
+            }
+        }
+        return runs.map { $0.count == 1 ? String($0.lowerBound) : "\($0.lowerBound)–\($0.upperBound)" }
+            .joined(separator: ", ")
+    }
+}
+
+/// Sheet presented when the user taps Totals on the floating
 /// selection bar. Single-line title pairs the year range (bold) with
 /// a secondary season count; horizontal ScrollView holds uppercase
 /// column headers above the aggregate values. Dismissal (drag-down
@@ -4146,7 +4184,54 @@ private struct MultiYearSummarySheet: View {
     // 14,053 ABs ("14,053") still fit.
     private let cellWidth: CGFloat = 56
 
+    /// The phone sheet's height at the regular text sizes: the title and the table.
+    static let height: CGFloat = 215
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// "Per 162" games for a batter, innings for a pitcher.
+    private var per162Label: String { showingBatting ? "Per 162 G" : "Per 162 IP" }
+
     var body: some View {
+        if typeSize.isAccessibilitySize { largeText } else { table }
+    }
+
+    /// The title over three rows whose numbers slide under their names.
+    private var largeText: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rangeText).font(.headline.weight(.bold))
+                        Text(countText).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    closeButton
+                }
+                Divider()
+                LargeTextStatTable(rows: [("Total", totalValues), ("Per season", perSeasonValues), (per162Label, per162Values)]
+                    .enumerated().map { i, row in
+                        .init(id: i, name: row.0, detail: nil,
+                              cells: zip(cols, row.1).map { (stat: $0, value: $1) }, bold: false)
+                    })
+            }
+            .padding(18)
+            .padding(.top, 8)
+        }
+    }
+
+    private var closeButton: some View {
+        Button(action: { dismiss() }) {
+            Image(systemName: "xmark.circle.fill")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .symbolRenderingMode(.hierarchical)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss")
+    }
+
+    private var table: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Compact single-line title: team-color dot, bold range,
             // secondary count, trailing X.
@@ -4156,18 +4241,12 @@ private struct MultiYearSummarySheet: View {
                     .frame(width: 8, height: 8)
                 Text(rangeText)
                     .font(.headline.weight(.bold))
-                Text(countText)
+                Text("· \(countText)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .fixedSize()
                 Spacer()
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .symbolRenderingMode(.hierarchical)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
+                closeButton
             }
 
             Divider()
@@ -4193,7 +4272,7 @@ private struct MultiYearSummarySheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 10)
+        .padding(.top, 24)
         .padding(.bottom, 8)
     }
 
@@ -4206,17 +4285,17 @@ private struct MultiYearSummarySheet: View {
             Color.clear.frame(height: headerRowHeight)
             Color.clear.frame(height: dividerSlotHeight)
             rowLabel("Total")
-            rowLabel("Per Season")
-            rowLabel("Per 162")
+            rowLabel("Per season")
+            rowLabel(per162Label)
         }
-        .frame(width: 70, alignment: .leading)
+        .frame(width: 74, alignment: .leading)
     }
 
     private func rowLabel(_ s: String) -> some View {
         Text(s)
-            .font(.caption2.weight(.semibold))
-            .textCase(.uppercase)
-            .tracking(0.5)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: dataRowHeight, alignment: .center)
@@ -4227,7 +4306,6 @@ private struct MultiYearSummarySheet: View {
             ForEach(cols, id: \.self) { col in
                 Text(col)
                     .font(.caption2.weight(.semibold))
-                    .textCase(.uppercase)
                     .tracking(0.5)
                     .foregroundStyle(.secondary)
                     .frame(width: cellWidth, alignment: .trailing)
@@ -4260,15 +4338,11 @@ private struct MultiYearSummarySheet: View {
         return onSide.isEmpty ? selectedYears : onSide
     }
 
-    private var rangeText: String {
-        let years = sideYears.sorted()
-        guard let first = years.first, let last = years.last else { return "" }
-        return first == last ? "\(first)" : "\(first)–\(last)"
-    }
+    private var rangeText: String { SeasonRuns.text(sideYears) }
 
     private var countText: String {
         let n = sideYears.count
-        return "· \(n) season\(n == 1 ? "" : "s")"
+        return "\(n) season\(n == 1 ? "" : "s")"
     }
 
     private var cols: [String] {

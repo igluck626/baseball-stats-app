@@ -26,17 +26,23 @@ it. A missing value is never a guess.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
+import threading
 import time
 from typing import Optional
 
 from sqlalchemy import text
 
+from database import connection
+
 # The club-split rule lives with the loader in scripts/ (main.py puts it on the path too).
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 import load_season_teams as rule  # noqa: E402
 import season_teams  # noqa: E402
+
+log = logging.getLogger(__name__)
 
 WHOLE_SEASON = {"WAR", "oWAR", "dWAR", "OPS+", "ERA+"}
 
@@ -85,19 +91,54 @@ def _season_rows(db, role: str, keys) -> dict:
 
 _TRADED_TTL = 600
 _traded_cache: dict = {}
+_traded_locks = {"bat": threading.Lock(), "pit": threading.Lock()}
 
 
 def _traded_with_rows(db, role: str) -> tuple[dict, dict]:
-    """Every traded season of `role` (season_teams.traded_seasons) and its season row, cached ten
-    minutes: ~8,000 batting seasons take ~2 s to assemble, and they only change with the nightly."""
-    now = time.time()
+    """Every traded season of `role` (season_teams.traded_seasons) and its season row, kept ten
+    minutes: ~8,000 batting seasons take 1-2 s to assemble, and they only change with the nightly.
+
+    ⚠️ BUILT ONCE, NEVER BY EVERY WAITING REQUEST. Home asks for eight team boards together; when the
+    copy ran out each of them rebuilt it at the same moment, and the page took nine seconds instead of
+    one (measured on the live server, 2026-12-30). An old copy is served while one background thread
+    replaces it; with no copy at all, the first request builds and the others wait for its result."""
     hit = _traded_cache.get(role)
-    if hit and now - hit[0] < _TRADED_TTL:
-        return hit[1], hit[2]
+    if hit is None:
+        with _traded_locks[role]:
+            hit = _traded_cache.get(role) or _build_traded(db, role)
+    elif time.time() - hit[0] >= _TRADED_TTL and _traded_locks[role].acquire(blocking=False):
+        try:
+            threading.Thread(target=_refresh_traded, args=(role,), name=f"club-boards-{role}", daemon=True).start()
+        except RuntimeError:                    # no thread to spare: the old copy stands, the next request retries
+            _traded_locks[role].release()
+    return hit[1], hit[2]
+
+
+def _build_traded(db, role: str) -> tuple:
+    started = time.time()
     traded = season_teams.traded_seasons(db, role)
-    seasons = _season_rows(db, role, list(traded))
-    _traded_cache[role] = (now, traded, seasons)
-    return traded, seasons
+    hit = _traded_cache[role] = (started, traded, _season_rows(db, role, list(traded)))
+    return hit
+
+
+def _refresh_traded(role: str) -> None:
+    """Replace `role`'s copy on a session of its own. The caller holds the role's lock; it is released here."""
+    try:
+        with connection.get_session() as db:
+            _build_traded(db, role)
+    except Exception as exc:  # noqa: BLE001 — the old copy stays in use, and the next request tries again
+        log.warning("club boards (%s): refresh failed, keeping the old copy: %s", role, exc)
+    finally:
+        _traded_locks[role].release()
+
+
+def warm(reason: str) -> None:
+    """Build both roles' copies off the request path: at startup, and after the nightly changes them."""
+    started = time.time()
+    for role, lock in _traded_locks.items():
+        lock.acquire()
+        _refresh_traded(role)
+    log.info("club boards warmup (%s): %.1fs", reason, time.time() - started)
 
 
 def _part(role: str, col: str, club_value, season_value, year: int):

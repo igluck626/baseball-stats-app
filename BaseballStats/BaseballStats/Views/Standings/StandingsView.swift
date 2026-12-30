@@ -179,10 +179,8 @@ struct StandingsView: View {
 
     private var yearMenu: some View {
         // Floor at 1871 — Lahman's first season (National Association,
-        // 9 teams). Pre-1969 rows have no division so the current
-        // divisional render still shows empty cards back there, but
-        // the user asked for the picker to cover whatever the DB
-        // actually carries.
+        // 9 teams). Seasons before 1969 have no divisions and show one
+        // table per league (`leagueTables`).
         let years = Array((1871...StandingsViewModel.currentYear).reversed())
         return Picker("Year", selection: $viewModel.selectedYear) {
             ForEach(years, id: \.self) { year in
@@ -282,14 +280,13 @@ struct StandingsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if viewModel.isLoading && viewModel.alStandings.isEmpty && viewModel.nlStandings.isEmpty {
+        if viewModel.isLoading && viewModel.isEmpty {
             ProgressView()
                 .controlSize(.large)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = viewModel.error,
-                  viewModel.alStandings.isEmpty && viewModel.nlStandings.isEmpty {
+        } else if let error = viewModel.error, viewModel.isEmpty {
             errorState(error)
-        } else if viewModel.alStandings.isEmpty && viewModel.nlStandings.isEmpty {
+        } else if viewModel.isEmpty {
             emptyState
         } else {
             standingsScroll
@@ -299,36 +296,51 @@ struct StandingsView: View {
     private var standingsScroll: some View {
         ScrollView {
             VStack(spacing: 16) {
-                tabPicker
+                // Two short tables need no picker, and some years had three leagues.
+                if viewModel.leagueTables.isEmpty { tabPicker }
                 if viewModel.showsBracketLink { bracketLink }
                 Group {
-                    switch stack.league {
-                    case .al:
-                        LeagueTable(
-                            buckets: viewModel.alStandings,
-                            leagueLabel: "AL",
-                            isHistorical: isHistoricalView,
-                            adjustments: viewModel.todayAdjustments,
-                            adjustedGB: viewModel.adjustedGB,
-                            recentForm: viewModel.recentForm,
-                            wildcardContenders: viewModel.alWildcard,
-                            favoriteCode: viewModel.favoriteLahmanCode,
-                            favoriteDivision: favoriteDivision(inLeague: "AL")
-                        )
-                    case .nl:
-                        LeagueTable(
-                            buckets: viewModel.nlStandings,
-                            leagueLabel: "NL",
-                            isHistorical: isHistoricalView,
-                            adjustments: viewModel.todayAdjustments,
-                            adjustedGB: viewModel.adjustedGB,
-                            recentForm: viewModel.recentForm,
-                            wildcardContenders: viewModel.nlWildcard,
-                            favoriteCode: viewModel.favoriteLahmanCode,
-                            favoriteDivision: favoriteDivision(inLeague: "NL")
-                        )
-                    case .wc:
-                        wildcardContent
+                    if !viewModel.leagueTables.isEmpty {
+                        ForEach(viewModel.leagueTables) { table in
+                            LeagueTable(
+                                buckets: [LeagueTable.wholeLeague: table.teams],
+                                leagueLabel: table.name,
+                                isHistorical: true,
+                                adjustments: [:],
+                                adjustedGB: [:],
+                                wildcardContenders: [],
+                                favoriteCode: viewModel.favoriteLahmanCode
+                            )
+                        }
+                    } else {
+                        switch stack.league {
+                        case .al:
+                            LeagueTable(
+                                buckets: viewModel.alStandings,
+                                leagueLabel: "AL",
+                                isHistorical: isHistoricalView,
+                                adjustments: viewModel.todayAdjustments,
+                                adjustedGB: viewModel.adjustedGB,
+                                recentForm: viewModel.recentForm,
+                                wildcardContenders: viewModel.alWildcard,
+                                favoriteCode: viewModel.favoriteLahmanCode,
+                                favoriteDivision: favoriteDivision(inLeague: "AL")
+                            )
+                        case .nl:
+                            LeagueTable(
+                                buckets: viewModel.nlStandings,
+                                leagueLabel: "NL",
+                                isHistorical: isHistoricalView,
+                                adjustments: viewModel.todayAdjustments,
+                                adjustedGB: viewModel.adjustedGB,
+                                recentForm: viewModel.recentForm,
+                                wildcardContenders: viewModel.nlWildcard,
+                                favoriteCode: viewModel.favoriteLahmanCode,
+                                favoriteDivision: favoriteDivision(inLeague: "NL")
+                            )
+                        case .wc:
+                            wildcardContent
+                        }
                     }
                 }
                 if let legend = standingsLegendText(shownTeams, divisionTables: stack.league != .wc) {
@@ -372,7 +384,8 @@ struct StandingsView: View {
     /// across the league buckets answers the question for the
     /// whole view.
     private var isHistoricalView: Bool {
-        let probe = viewModel.alStandings.values.first?.first
+        let probe = viewModel.leagueTables.first?.teams.first
+                 ?? viewModel.alStandings.values.first?.first
                  ?? viewModel.nlStandings.values.first?.first
                  ?? viewModel.alWildcard.first
                  ?? viewModel.nlWildcard.first
@@ -477,6 +490,7 @@ struct StandingsView: View {
     /// The teams the picked table shows (AL / NL divisions, or both wild-card
     /// races) — what the legend under it explains.
     private var shownTeams: [TeamStanding] {
+        if !viewModel.leagueTables.isEmpty { return viewModel.leagueTables.flatMap(\.teams) }
         switch stack.league {
         case .al: return viewModel.alStandings.values.flatMap { $0 }
         case .nl: return viewModel.nlStandings.values.flatMap { $0 }
@@ -756,9 +770,15 @@ private func clinchBadgeFor(_ raw: String?) -> (letter: String, color: Color)? {
     return (mark.rawValue, clinchColor(mark))
 }
 
+/// Yellow on the dark table; it all but vanished on the light one, which takes a
+/// deep gold instead.
+private let bestRecordGold = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.53, green: 0.38, blue: 0, alpha: 1)
+})
+
 private func clinchColor(_ mark: ClinchMark) -> Color {
     switch mark {
-    case .bestRecord: return .yellow
+    case .bestRecord: return bestRecordGold
     case .division:   return .blue
     case .wildCard:   return .green
     case .eliminated: return .red
@@ -958,16 +978,22 @@ private struct LeagueTable: View {
         team.team_id != nil && team.team_id == favoriteCode
     }
 
-    private static let divisionOrder = ["E", "C", "W"]
+    /// The bucket of a season before divisions: every team in one table, titled
+    /// with the league's name.
+    static let wholeLeague = ""
+
+    private static let divisionOrder = ["E", "C", "W", wholeLeague]
     private static let divisionName: [String: String] = [
         "E": "East", "C": "Central", "W": "West",
     ]
 
+    private func title(_ code: String) -> String {
+        code == Self.wholeLeague ? leagueLabel : "\(leagueLabel) \(Self.divisionName[code] ?? code)"
+    }
+
     /// Only divisions that actually carry teams in the response. Order
     /// is canonical E / C / W, except the favorite team's division is
-    /// floated to the front when it's in this league. Pre-divisional
-    /// years produce zero groups (the table renders just the headers +
-    /// an empty body, matching the existing behavior).
+    /// floated to the front when it's in this league.
     private var divisions: [(code: String, teams: [TeamStanding])] {
         let order: [String]
         if let fav = favoriteDivision, Self.divisionOrder.contains(fav) {
@@ -986,7 +1012,7 @@ private struct LeagueTable: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(divisions.enumerated()), id: \.element.code) { idx, group in
                 if idx > 0 { Divider() }
-                Text("\(leagueLabel) \(Self.divisionName[group.code] ?? group.code)")
+                Text(title(group.code))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 LargeTextStatTable(rows: group.teams.enumerated().map { i, team in
@@ -1037,7 +1063,7 @@ private struct LeagueTable: View {
                     DivisionBreak()
                 }
                 DivisionSectionLabel(
-                    text: "\(leagueLabel) \(Self.divisionName[group.code] ?? group.code)"
+                    text: title(group.code)
                 )
                 // Per-division header row. Repeated above every group
                 // (rather than once at the top of the league) so the
@@ -1110,8 +1136,10 @@ private struct DivisionSectionLabel: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
             .accessibilityAddTraits(.isHeader)
+            // "American Association" runs on over the numbers' side, blank at this height.
+            .fixedSize()
             .padding(.leading, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .frame(height: StandingsLayout.sectionLabelHeight)
     }
 }

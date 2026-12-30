@@ -1237,6 +1237,7 @@ def _run_nightly_update() -> None:
         # likely to open the app looking for last night's results.
         threading.Thread(target=_warm_form_baseline, args=("post-nightly",),
                          name="form-warmup-nightly", daemon=True).start()
+        _start_club_boards_warmup("post-nightly")
         with _nightly_lock:
             _nightly_state["running"]  = False
             _nightly_state["phase"]    = None
@@ -1307,6 +1308,8 @@ async def lifespan(app: FastAPI):
     # by whoever happens to open the Standings tab first after a restart.
     threading.Thread(target=_form_warmup_worker, name="form-warmup",
                      daemon=True).start()
+    # And the traded seasons behind every team board, which Home asks for eight times at once.
+    _start_club_boards_warmup("startup")
     # Postseason game logs soon after each final: a ~15-minute loop that is
     # idle outside September-November (see postseason_ingest.run_safely).
     postseason_ingest.start_loop()
@@ -1319,6 +1322,11 @@ async def lifespan(app: FastAPI):
                             set(data_service._BDL_TEAM_ID_MAP.values()))
     yield
     live_service.stop_live_loop()
+
+
+def _start_club_boards_warmup(reason: str) -> None:
+    import club_boards
+    threading.Thread(target=club_boards.warm, args=(reason,), name="club-boards-warmup", daemon=True).start()
 
 
 def _warm_form_baseline(reason: str) -> None:

@@ -21,6 +21,28 @@ final class StandingsViewModel: ObservableObject {
     @Published private(set) var currentYearGamesPlayed: Bool?
     @Published var alStandings: [String: [TeamStanding]] = [:]
     @Published var nlStandings: [String: [TeamStanding]] = [:]
+    /// One table per league for a season before divisions (1871-1968), best
+    /// record first; empty for every season since. The AL and NL lead, then the
+    /// other major leagues of the day (`Self.leagueNames`).
+    @Published private(set) var leagueTables: [LeagueStandings] = []
+
+    struct LeagueStandings: Identifiable {
+        let league: String
+        let teams: [TeamStanding]
+        var id: String { league }
+        var name: String { StandingsViewModel.leagueNames.first { $0.code == league }?.name ?? league }
+    }
+
+    /// The major leagues by Lahman code, in the order they are shown.
+    static let leagueNames: [(code: String, name: String)] = [
+        ("AL", "American League"), ("NL", "National League"),
+        ("NA", "National Association"), ("AA", "American Association"),
+        ("UA", "Union Association"), ("PL", "Players League"), ("FL", "Federal League"),
+    ]
+
+    /// Nothing to show for the year on screen.
+    var isEmpty: Bool { alStandings.isEmpty && nlStandings.isEmpty && leagueTables.isEmpty }
+
     /// Wildcard race per league — all non-division-leader teams sorted
     /// by win_pct desc. `wildcardHolders` says which are in.
     @Published var alWildcard: [TeamStanding] = []
@@ -168,6 +190,7 @@ final class StandingsViewModel: ObservableObject {
                 self.error = error.localizedDescription
                 alStandings = [:]
                 nlStandings = [:]
+                leagueTables = []
                 lastUpdated = nil
                 recentForm  = nil
             }
@@ -371,12 +394,14 @@ final class StandingsViewModel: ObservableObject {
     }
 
     /// Split the flat array into AL/NL × division buckets and sort each
-    /// bucket by win_pct desc. Teams with unknown league/division (very
-    /// old Lahman pre-divisional years) get dropped from the buckets.
+    /// bucket by win_pct desc. A season in which no team has a division (1871-1968)
+    /// becomes one table per league instead (`leagueTables`): those rows used to be
+    /// dropped, and 98 seasons read "No standings".
     /// Also builds the wildcard list per league (non-division-leaders
     /// ranked by win_pct desc).
     private func partition(_ response: StandingsResponse?) {
         let teams = response?.standings ?? []
+        leagueTables = teams.contains { $0.division != nil } ? [] : Self.leagueTables(teams)
         var al: [String: [TeamStanding]] = [:]
         var nl: [String: [TeamStanding]] = [:]
         for team in teams {
@@ -417,6 +442,16 @@ final class StandingsViewModel: ObservableObject {
         let nlRestamped = nl.values.flatMap { $0 }.filter { $0.rank != 1 }
         alWildcard = alRestamped.sorted { Self.standingsSort($0, $1, pinned) }
         nlWildcard = nlRestamped.sorted { Self.standingsSort($0, $1, pinned) }
+    }
+
+    /// Whole-league tables, each sorted and ranked by record.
+    static func leagueTables(_ teams: [TeamStanding]) -> [LeagueStandings] {
+        leagueNames.compactMap { code, _ in
+            var rows = teams.filter { $0.league == code }.sorted { standingsSort($0, $1) }
+            guard !rows.isEmpty else { return nil }
+            for i in rows.indices { rows[i].rank = i + 1 }
+            return LeagueStandings(league: code, teams: rows)
+        }
     }
 
     /// Best record first. win_pct is the primary key; if two teams are

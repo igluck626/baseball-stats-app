@@ -814,6 +814,8 @@ struct ScoresView: View {
                 .glassEffect(.regular, in: Capsule())
         }
         .buttonStyle(.plain)
+        // The chevrons' own names are "Back" and "Forward".
+        .accessibilityLabel(days < 0 ? "Previous day" : "Next day")
     }
 
     private var datePill: some View {

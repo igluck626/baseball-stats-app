@@ -46,10 +46,24 @@ struct TeamLeadersSheet: View {
     /// Single-season selection (Season mode only). Defaults to current year.
     @State private var year: Int = LeaderboardsViewModel.currentYear
 
-    /// Season-mode year menu range — current year down to 1900, newest
-    /// first. Mirrors the main Leaders tab's single-year picker floor.
-    private static let seasonYears: [Int] =
-        Array((1900...LeaderboardsViewModel.currentYear).reversed())
+    /// Season-mode years, newest first, back to the first season the club has
+    /// leaders for. Every club used to start at 1900, so most of the Rays' or
+    /// Rockies' list led nowhere.
+    private var seasonYears: [Int] {
+        Array(((Self.firstSeason[entry.lahmanCode] ?? 1900)...LeaderboardsViewModel.currentYear).reversed())
+    }
+
+    /// By Lahman code, for the clubs whose leaders start after 1900 (the main
+    /// Leaders tab's floor). The server counts a club from its present city, plus
+    /// Brooklyn, Montreal, Florida, California and the Brewers' AL years — so not
+    /// the first season on the team page (the Orioles' 1901 was in St. Louis).
+    /// Checked club by club against `/leaderboards`, 2026-12-30.
+    static let firstSeason: [String: Int] = [
+        "ARI": 1998, "ATL": 1966, "BAL": 1954, "BOS": 1901, "CHA": 1901, "CLE": 1901,
+        "COL": 1993, "DET": 1901, "HOU": 1962, "KCA": 1969, "LAA": 1961, "MIA": 1993,
+        "MIL": 1970, "MIN": 1961, "NYA": 1903, "NYN": 1962, "ATH": 1968, "SDN": 1969,
+        "SEA": 1977, "SFN": 1958, "TBA": 1998, "TEX": 1972, "TOR": 1977, "WAS": 1969,
+    ]
 
     /// Reuse the main Leaders tab's stat lists + defaults so the two
     /// screens offer the exact same stats in the same order.
@@ -225,7 +239,7 @@ struct TeamLeadersSheet: View {
     /// 1900. Matches the main Leaders tab's year picker exactly.
     private var yearMenu: some View {
         Picker("Year", selection: $year) {
-            ForEach(Self.seasonYears, id: \.self) { y in
+            ForEach(seasonYears, id: \.self) { y in
                 Text(String(y)).tag(y)
             }
         }
