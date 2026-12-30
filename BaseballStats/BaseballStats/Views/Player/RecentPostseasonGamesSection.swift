@@ -45,6 +45,7 @@ struct RecentPostseasonGamesSection: View {
     let playerId: Int
     let isPitcher: Bool
     let season: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var vm: RecentPostseasonGamesViewModel
 
     private static let gameWidth: CGFloat = 56
@@ -72,10 +73,24 @@ struct RecentPostseasonGamesSection: View {
         .task { await vm.load() }
     }
 
+    private var largeRows: [LargeTextStatTable.Row] {
+        func rows<L: PostseasonGameLine & HasGameLog>(_ lines: [L], _ snapshot: (GameLog) -> WindowSnapshot) -> [LargeTextStatTable.Row] {
+            lines.enumerated().map { i, l in
+                .init(id: i, name: l.seriesGameLabel, detail: nil,
+                      cells: snapshot(l.asGameLog).splitCells(isPitcher: isPitcher).filter { $0.stat != "G" }, bold: false)
+            }
+        }
+        return isPitcher
+            ? rows(recentPostseasonLines(vm.logs?.pitching)) { .computePitching(games: [$0]) }
+            : rows(recentPostseasonLines(vm.logs?.batting)) { .computeBatting(games: [$0]) }
+    }
+
     @ViewBuilder
     private var content: some View {
         if let logs = vm.logs {
-            if isPitcher, !recentPostseasonLines(logs.pitching).isEmpty {
+            if typeSize.isAccessibilitySize, !largeRows.isEmpty {
+                LargeTextStatTable(rows: largeRows)
+            } else if isPitcher, !recentPostseasonLines(logs.pitching).isEmpty {
                 table { pitchingRows(recentPostseasonLines(logs.pitching)) }
             } else if !isPitcher, !recentPostseasonLines(logs.batting).isEmpty {
                 table { battingRows(recentPostseasonLines(logs.batting)) }

@@ -249,7 +249,7 @@ struct AllTimeRankingsCard: View {
             .font(.caption.weight(.bold))
             .monospacedDigit()
             .foregroundStyle(style.foreground)
-            .frame(width: 30, height: 30)
+            .modifier(BadgeFrame(side: 30))
             .background(Circle().fill(style.background))
     }
 

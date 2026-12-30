@@ -32,6 +32,7 @@ struct RosterSheet: View {
     @State private var path = NavigationPath()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Brightened team color for team-tinted text/accents in dark mode.
     private var headerTint: Color {
@@ -158,13 +159,17 @@ struct RosterSheet: View {
                         let players = sortPlayers(playersIn(section), in: section)
                         if !players.isEmpty {
                             sectionHeader(section)
-                            columnHeaderRow
-                            ForEach(Array(players.enumerated()), id: \.element.bdl_id) { idx, player in
-                                rowButton(player: player)
-                                if idx < players.count - 1 {
-                                    Divider()
-                                        .overlay(Color(.systemGray4))
-                                        .padding(.horizontal, 16)
+                            if typeSize.isAccessibilitySize {
+                                largeTable(players)
+                            } else {
+                                columnHeaderRow
+                                ForEach(Array(players.enumerated()), id: \.element.bdl_id) { idx, player in
+                                    rowButton(player: player)
+                                    if idx < players.count - 1 {
+                                        Divider()
+                                            .overlay(Color(.systemGray4))
+                                            .padding(.horizontal, 16)
+                                    }
                                 }
                             }
                         }
@@ -181,6 +186,18 @@ struct RosterSheet: View {
                 .padding(.bottom, 24)
             }
         }
+    }
+
+    /// The accessibility text sizes: each name on its own line, its numbers under it.
+    private func largeTable(_ players: [RosterPlayer]) -> some View {
+        LargeTextStatTable(rows: players.map { p in
+            .init(id: p.bdl_id, name: p.name,
+                  detail: [PositionAbbreviation.canonical(p.position).uppercased(), Self.secondaryLine(p) ?? ""]
+                      .filter { !$0.isEmpty }.joined(separator: " · "),
+                  cells: zip(statColumns, statValues(for: p)).map { ($0.0, $0.1) },
+                  onTap: p.resolved.map { r in { path.append(r) } })
+        })
+        .padding(.horizontal, 16)
     }
 
     /// What the numbers are, since a traded player's line is now his line for

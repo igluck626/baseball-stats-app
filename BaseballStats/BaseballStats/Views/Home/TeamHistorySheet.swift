@@ -217,6 +217,7 @@ struct TeamHistorySheet: View {
 /// fixed-width cells). Tapping a row resolves the player_id to a
 /// profile.
 private struct AwardsSection: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let awards: [TeamAwardGroup]
     let tint: Color
     @Binding var path: NavigationPath
@@ -389,16 +390,20 @@ private struct AwardsSection: View {
     private func winnerRow(_ w: TeamAwardWinner, award: String) -> some View {
         let votingCode = Self.votingAward(for: award)
         let position = InjuryReportSheet.abbreviatePosition(resolved[w.player_id]?.position)
-        return HStack(spacing: 10) {
-            yearLabel(w, votingCode: votingCode)
+        // The name goes under its year at the accessibility sizes, or both break.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            yearLabel(w, votingCode: votingCode).fixedSize(horizontal: typeSize.isAccessibilitySize, vertical: false)
             Button {
                 resolveAndPush(w)
             } label: {
                 Text(w.name)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
             }
             .buttonStyle(.plain)
             if !position.isEmpty {
@@ -406,11 +411,12 @@ private struct AwardsSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 6)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 6) }
             if resolvingId == w.id {
                 ProgressView().controlSize(.small)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 10)
         .padding(.horizontal, 16)
         // Resolve the bio once (position label + cached nav target).
@@ -435,7 +441,7 @@ private struct AwardsSection: View {
                     .monospacedDigit()
                     .foregroundStyle(tint)
                     .underline()
-                    .frame(width: 52, alignment: .leading)
+                    .frame(width: typeSize.isAccessibilitySize ? nil : 52, alignment: .leading)
             }
             .buttonStyle(.plain)
         } else {
@@ -443,7 +449,7 @@ private struct AwardsSection: View {
                 .font(.body.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
-                .frame(width: 52, alignment: .leading)
+                .frame(width: typeSize.isAccessibilitySize ? nil : 52, alignment: .leading)
         }
     }
 
@@ -505,6 +511,7 @@ private struct AwardsSection: View {
 /// here); every other year is borderless — the inner glass material
 /// + drop shadow is enough visual separation.
 private struct YearCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let row: TeamStanding
     let postseason: [TeamPostseasonSeries]
     let tint: Color
@@ -538,14 +545,19 @@ private struct YearCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            topRow
-            bottomRow
+        VStack(alignment: .leading, spacing: 6) {
+            if typeSize.isAccessibilitySize {
+                largeRows
+            } else {
+                topRow
+                bottomRow
+            }
             if isExpanded && hasPostseason {
                 Divider().padding(.top, 2)
                 expandedSection
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .background(
@@ -581,6 +593,30 @@ private struct YearCard: View {
                 .monospacedDigit()
             Spacer(minLength: 0)
             finishPill
+        }
+    }
+
+    /// The two rows' facts, one to a line, at the accessibility text sizes.
+    private var largeRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(String(year))
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .foregroundStyle(isDivisionWinner ? tint : .primary)
+                    .fixedSize()
+                finishPill.fixedSize()
+            }
+            Text("\(wlText) · \(pctText)")
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+            if !rsRaText.isEmpty {
+                Text(rsRaText.replacingOccurrences(of: " RA:", with: "\nRA:"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            postseasonCell
         }
     }
 
@@ -658,7 +694,8 @@ private struct YearCard: View {
                     Text(postseasonText)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(postseasonColor)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .multilineTextAlignment(.leading)
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -717,24 +754,31 @@ private struct YearCard: View {
         let astrosTainted = (year == 2017 && series.opponent == "HOU")
         let asterisk = astrosTainted ? "※" : ""
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(series.round)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("·")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                Text("vs \(teamAbbreviation(for: series.opponent, season: year))")
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                Text("·")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                Text("\(resultChar) \(favWins)-\(favLosses)\(asterisk)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(series.won ? .green : .red)
-                    .monospacedDigit()
-                Spacer(minLength: 0)
+            if typeSize.isAccessibilitySize {
+                Text(series.round).font(.caption).foregroundStyle(.secondary)
+                Text("vs \(teamAbbreviation(for: series.opponent, season: year)) · ").font(.caption)
+                    + Text("\(resultChar) \(favWins)-\(favLosses)\(asterisk)")
+                        .font(.caption.weight(.semibold)).foregroundStyle(series.won ? .green : .red)
+            } else {
+                HStack(spacing: 6) {
+                    Text(series.round)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Text("vs \(teamAbbreviation(for: series.opponent, season: year))")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Text("\(resultChar) \(favWins)-\(favLosses)\(asterisk)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(series.won ? .green : .red)
+                        .monospacedDigit()
+                    Spacer(minLength: 0)
+                }
             }
             if astrosTainted {
                 HStack(spacing: 3) {

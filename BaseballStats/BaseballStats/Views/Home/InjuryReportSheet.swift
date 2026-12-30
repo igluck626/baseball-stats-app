@@ -14,6 +14,7 @@
 import SwiftUI
 
 struct InjuryReportSheet: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entry: MLBTeamCatalog.Entry
     let players: [InjuredPlayer]
     /// `{bdl_id → resolved PlayerSearchResult}`. Rows whose `bdl_id`
@@ -155,12 +156,16 @@ struct InjuryReportSheet: View {
     /// .secondary`, trailing status badge. No navigation chevron —
     /// rows are still tappable via the `NavigationLink` wrapper.
     private func row(_ player: InjuredPlayer) -> some View {
-        HStack(spacing: 10) {
+        // Beside its badge a name shortened to "Gavin St…" at the accessibility sizes.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.name)
                     .font(.title3.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 let pos = Self.abbreviatePosition(player.position)
                 if !pos.isEmpty {

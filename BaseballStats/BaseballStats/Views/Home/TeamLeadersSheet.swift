@@ -13,6 +13,7 @@
 import SwiftUI
 
 struct TeamLeadersSheet: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entry: MLBTeamCatalog.Entry
     /// Shared with the Home view so the user's last-tapped stat
     /// survives a sheet re-open. Sheet reads on appear, writes on
@@ -278,44 +279,74 @@ struct TeamLeadersSheet: View {
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(width: 26, alignment: .trailing)
+                .fixedSize()
+                .frame(minWidth: 26, alignment: .trailing)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(card.player.name)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    // Side-specific recent-form accent. Heat is CURRENT
-                    // form, so only show it on current-season data — not
-                    // past-year Season, All-Time, or Career. Self-hides
-                    // for nil/neutral too.
-                    if showHeat {
-                        HeatTierBadge(tier: card.player.heat_tier)
+            // The name has the width to itself at the accessibility sizes, or
+            // it breaks in two beside the badges and the number.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    name(card).multilineTextAlignment(.leading)
+                    HStack(spacing: 6) {
+                        value(card).fixedSize()
+                        badges(card)
                     }
-                    if card.player.is_hof == true { hofBadge }
+                    seasonLine(card)
                 }
-                // All-Time rows: the season this single-season mark occurred.
-                if mode == .allTime, let y = card.year {
-                    Text(String(y))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                Spacer(minLength: 0)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        name(card)
+                        badges(card)
+                    }
+                    seasonLine(card)
                 }
+                Spacer(minLength: 8)
+                value(card)
             }
-
-            Spacer(minLength: 8)
-
-            Text(LeaderboardRow.formatted(
-                card.value,
-                as: LeaderboardRow.valueFormat(for: card.stat),
-            ))
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
         }
         .contentShape(Rectangle())
+    }
+
+    private func name(_ card: LeaderCard) -> some View {
+        Text(card.player.name)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
+    }
+
+    @ViewBuilder
+    private func badges(_ card: LeaderCard) -> some View {
+        // Side-specific recent-form accent. Heat is CURRENT form, so only
+        // show it on current-season data — not past-year Season, All-Time,
+        // or Career. Self-hides for nil/neutral too.
+        if showHeat {
+            HeatTierBadge(tier: card.player.heat_tier)
+        }
+        if card.player.is_hof == true { hofBadge }
+    }
+
+    /// All-Time rows: the season this single-season mark occurred.
+    @ViewBuilder
+    private func seasonLine(_ card: LeaderCard) -> some View {
+        if mode == .allTime, let y = card.year {
+            Text(String(y))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+
+    private func value(_ card: LeaderCard) -> some View {
+        Text(LeaderboardRow.formatted(
+            card.value,
+            as: LeaderboardRow.valueFormat(for: card.stat),
+        ))
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(.primary)
     }
 
     /// HOF capsule, identical to the one in `LeaderboardRow` /

@@ -147,6 +147,7 @@ struct GameLogsView: View {
     /// The `game_id` currently being resolved, for the row spinner.
     var pendingGameId: String? = nil
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var vm: GameLogsViewModel
     @State private var selectedRow: SplitRow = .season
     @State private var customInput: String = ""
@@ -217,7 +218,7 @@ struct GameLogsView: View {
                     RetrosheetCredit()
                 }
             } else {
-                splitsTable
+                if typeSize.isAccessibilitySize { largeSplits } else { splitsTable }
                 if seasonEarnedRuns != nil {
                     Text("Season ER and ERA are the official totals. Game records from this era can differ.")
                         .font(.caption)
@@ -305,6 +306,36 @@ struct GameLogsView: View {
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    /// The splits at the accessibility text sizes. Custom's number has its own
+    /// line under the table, and its row appears once there is one.
+    private var largeSplits: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LargeTextStatTable(rows: splitRows.filter { $0 != .custom || (Int(customInput) ?? 0) > 0 }.enumerated().map { i, row in
+                .init(id: i, name: row == .custom ? "Last \(customInput)" : row.label, detail: nil, cells: snapshot(for: row).splitCells(isPitcher: isPitcher),
+                      highlight: selectedRow == row ? .accentColor : nil,
+                      onTap: { handleSplitTap(row) }, numbersAction: ("Show these games", { handleSplitTap(row) }))
+            })
+            Divider()
+            HStack(spacing: 8) {
+                Text("Custom").fontWeight(.semibold).fixedSize()
+                TextField("Games", text: $customInput)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(.systemGray6)))
+                    .accessibilityLabel("Custom number of games")
+            }
+            .font(.caption)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+        // Typing a number picks its row, as submitting it does in the regular table.
+        .onChange(of: customInput) { _, new in selectedRow = (Int(new) ?? 0) > 0 ? .custom : .season }
     }
 
     /// Order in which split rows are rendered.
@@ -528,7 +559,8 @@ struct GameLogsView: View {
             Text("Season")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Spacer()
+                .fixedSize()
+            Spacer(minLength: 0)
             Picker("Season", selection: $vm.selectedSeason) {
                 ForEach(years, id: \.self) { year in
                     Text(String(year)).tag(year)
@@ -536,6 +568,7 @@ struct GameLogsView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
+            .fixedSize()        // or "2026" takes two lines at the largest text sizes
         }
         .padding(.horizontal, 4)
     }
@@ -589,6 +622,17 @@ struct GameLogsView: View {
 
     @ViewBuilder
     private func flatGameTable(games: [GameLog]) -> some View {
+        if typeSize.isAccessibilitySize {
+            LargeTextGameLog(isPitcher: isPitcher,
+                             rows: games.map { GameWithCumulative(game: $0, battingRates: .empty, cumulativeERA: nil) },
+                             groups: nil, onTapGame: onTapGame, pendingGameId: pendingGameId)
+        } else {
+            flatGameColumns(games: games)
+        }
+    }
+
+    @ViewBuilder
+    private func flatGameColumns(games: [GameLog]) -> some View {
         // Filtered windows (Last N / Custom) are a subset, not a
         // chronological prefix of the season — a cumulative rate through
         // that game would be misleading. Pass `.empty` / nil so the rate
@@ -617,7 +661,10 @@ struct GameLogsView: View {
     @ViewBuilder
     private func monthGroupedTable(allGames: [GameLog]) -> some View {
         let groups = monthGroups(allGames: allGames)
-        if isPitcher {
+        if typeSize.isAccessibilitySize {
+            LargeTextGameLog(isPitcher: isPitcher, rows: nil, groups: groups,
+                             onTapGame: onTapGame, pendingGameId: pendingGameId)
+        } else if isPitcher {
             PitchingGameLogTable(rows: nil, groups: groups,
                                  onTapGame: onTapGame, pendingGameId: pendingGameId)
         } else {
@@ -1180,6 +1227,111 @@ private struct BattingGameLogTable: View {
     }
 }
 
+// MARK: - The accessibility text sizes
+
+extension WindowSnapshot {
+    /// The splits table's columns, in its order.
+    func splitCells(isPitcher: Bool) -> [(stat: String, value: String)] {
+        isPitcher
+            ? [("G", formatInt(g)), ("IP", formatIP(ip)), ("H", formatInt(h)), ("R", formatInt(r)), ("ER", formatInt(er)),
+               ("BB", formatInt(bb)), ("SO", formatInt(so)), ("HR", formatInt(hr)), ("ERA", format2(era))]
+            : [("G", formatInt(g)), ("AB", formatInt(ab)), ("H", formatInt(h)), ("HR", formatInt(hr)), ("RBI", formatInt(rbi)),
+               ("BB", formatInt(bb)), ("SO", formatInt(so)), ("SB", formatInt(sb)), ("AVG", format3(avg)),
+               ("OBP", format3(obp)), ("SLG", format3(slg)), ("OPS", format3(ops))]
+    }
+}
+
+private func battingGameCells(_ g: GameLog, _ r: CumulativeBattingRates) -> [(stat: String, value: String)] {
+    [("AB", formatInt(g.AB)), ("R", formatInt(g.R)), ("H", formatInt(g.H)), ("TB", formatInt(perGameTB(g))),
+     ("2B", formatInt(g.doubles)), ("3B", formatInt(g.triples)), ("HR", formatInt(g.HR)), ("RBI", formatInt(g.RBI)),
+     ("BB", formatInt(g.BB)), ("SO", formatInt(g.SO)), ("SB", formatInt(g.SB)), ("AVG", format3(r.avg)),
+     ("OBP", format3(r.obp)), ("SLG", format3(r.slg)), ("OPS", format3(r.ops))]
+}
+
+private func pitchingGameCells(_ g: GameLog, era: Double?) -> [(stat: String, value: String)] {
+    [("DEC", g.result == "ND" ? "—" : g.result ?? "—"), ("IP", formatIP(g.IP)), ("H", formatInt(g.H)), ("R", formatInt(g.R)),
+     ("ER", formatInt(g.ER)), ("BB", formatInt(g.BB)), ("SO", formatInt(g.SO)), ("HR", formatInt(g.HR)),
+     ("HBP", formatInt(g.HBP)), ("ERA", format2(era))]
+}
+
+/// A month's or a series' totals, over its own games only.
+private func totalsCells(_ m: WindowSnapshot, games: [GameLog], isPitcher: Bool) -> [(stat: String, value: String)] {
+    guard isPitcher else {
+        return [("AB", formatInt(m.ab)), ("R", formatInt(m.r)), ("H", formatInt(m.h)), ("TB", formatInt(m.tb)),
+                ("2B", formatInt(m.doubles)), ("3B", formatInt(m.triples)), ("HR", formatInt(m.hr)), ("RBI", formatInt(m.rbi)),
+                ("BB", formatInt(m.bb)), ("SO", formatInt(m.so)), ("SB", formatInt(m.sb)), ("AVG", format3(m.avg)),
+                ("OBP", format3(m.obp)), ("SLG", format3(m.slg)), ("OPS", format3(m.ops))]
+    }
+    let wl = UnknownRule.winLoss(games).map { "\($0.w)-\($0.l)" } ?? "—"
+    return [("DEC", wl), ("IP", formatIP(m.ip)), ("H", formatInt(m.h)), ("R", formatInt(m.r)), ("ER", formatInt(m.er)),
+            ("BB", formatInt(m.bb)), ("SO", formatInt(m.so)), ("HR", formatInt(m.hr)), ("HBP", formatInt(m.hbp)),
+            ("ERA", format2(m.era))]
+}
+
+/// "10/2 vs NYY".
+private func gameName(date: String?, homeAway: String?, opponent: String) -> String {
+    let side = homeAway == "H" ? "vs " : homeAway == "A" ? "@ " : ""
+    return "\(formatGameDate(date)) \(side)\(opponent)"
+}
+
+/// The regular-season log: a titled table a month, built as each is reached.
+private struct LargeTextGameLog: View {
+    let isPitcher: Bool
+    let rows: [GameWithCumulative]?
+    let groups: [MonthGroup]?
+    let onTapGame: ((GameLog) -> Void)?
+    let pendingGameId: String?
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            if let rows { LargeTextStatTable(rows: rows.enumerated().map { tableRow($0, $1) }) }
+            ForEach(groups ?? []) { group in
+                Text(monthFullName(group.month, year: group.year))
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                LargeTextStatTable(rows: group.games.enumerated().map { tableRow($0, $1) }
+                    + [.init(id: -1, name: "\(monthShortName(group.month)) totals", detail: nil,
+                             cells: totalsCells(group.monthlyTotals, games: group.games.map(\.game), isPitcher: isPitcher))])
+            }
+        }
+        .padding(14)
+    }
+
+    private func tableRow(_ i: Int, _ gc: GameWithCumulative) -> LargeTextStatTable.Row {
+        let g = gc.game
+        return .init(id: i, name: gameName(date: g.game_date, homeAway: g.home_away,
+                                           opponent: opponentShortCode(g.opponent, season: g.game_date.flatMap { Int($0.prefix(4)) })),
+                     detail: pendingGameId != nil && pendingGameId == g.game_id ? "Opening…" : nil,
+                     cells: isPitcher ? pitchingGameCells(g, era: gc.cumulativeERA) : battingGameCells(g, gc.battingRates),
+                     onTap: onTapGame.map { open in { open(g) } },
+                     tints: isPitcher && ["W", "L", "S", "H"].contains(g.result ?? "") ? [0: decisionColor(g.result)] : [:],
+                     bold: false)
+    }
+}
+
+/// The postseason log: a titled table a series.
+private struct LargeTextPostseasonLog<Row>: View {
+    let isPitcher: Bool
+    let series: [PostseasonGameRows.Series<Row>]
+    let line: (Row) -> PostseasonGameLine & HasGameLog
+    let cells: (Row) -> [(stat: String, value: String)]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(series.enumerated()), id: \.offset) { _, s in
+                Text(s.label).font(.headline).accessibilityAddTraits(.isHeader)
+                LargeTextStatTable(rows: s.rows.enumerated().map { i, row in
+                    let l = line(row)
+                    return .init(id: i, name: gameName(date: l.date, homeAway: l.homeAway, opponent: s.opponentCode),
+                                 detail: "\(l.seriesGameLabel) · \(l.resultLabel)", cells: cells(row), bold: false)
+                } + [.init(id: -1, name: "\(s.shortName) totals", detail: "\(s.rows.count) G",
+                           cells: totalsCells(s.totals, games: s.rows.map { line($0).asGameLog }, isPitcher: isPitcher))])
+            }
+        }
+        .padding(14)
+    }
+}
+
 private struct BattingFrozenHeader: View {
     var body: some View {
         HStack(spacing: 0) {
@@ -1679,6 +1831,7 @@ private struct PostseasonGameLogsSection: View {
     /// His postseason record, for each series' state in the group labels.
     let record: PlayerPostseason?
     @Binding var year: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var vm: PostseasonGameLogsViewModel
 
     init(playerId: Int, isPitcher: Bool, seasons: [Int], record: PlayerPostseason?, year: Binding<Int>) {
@@ -1699,12 +1852,15 @@ private struct PostseasonGameLogsSection: View {
                 Text("Postseason")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 0)
                 Picker("Postseason", selection: Binding(get: { season }, set: { year = $0 })) {
                     ForEach(seasons, id: \.self) { Text(String($0)).tag($0) }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
+                .fixedSize()
             }
             .padding(.horizontal, 4)
             table
@@ -1719,11 +1875,23 @@ private struct PostseasonGameLogsSection: View {
     private var table: some View {
         let current = vm.logs?.season == season ? vm.logs : nil
         if let current, isPitcher, let lines = current.pitching, !lines.isEmpty {
-            PostseasonPitchingGameTable(series: PostseasonGameRows.pitchingSeries(
-                lines, records: PostseasonGameRows.records(record?.pitching?.seasons.first { $0.season == season })))
+            let series = PostseasonGameRows.pitchingSeries(
+                lines, records: PostseasonGameRows.records(record?.pitching?.seasons.first { $0.season == season }))
+            if typeSize.isAccessibilitySize {
+                LargeTextPostseasonLog(isPitcher: true, series: series, line: { $0.line },
+                                       cells: { pitchingGameCells($0.line.asGameLog, era: $0.era) })
+            } else {
+                PostseasonPitchingGameTable(series: series)
+            }
         } else if let current, !isPitcher, let lines = current.batting, !lines.isEmpty {
-            PostseasonBattingGameTable(series: PostseasonGameRows.battingSeries(
-                lines, records: PostseasonGameRows.records(record?.batting?.seasons.first { $0.season == season })))
+            let series = PostseasonGameRows.battingSeries(
+                lines, records: PostseasonGameRows.records(record?.batting?.seasons.first { $0.season == season }))
+            if typeSize.isAccessibilitySize {
+                LargeTextPostseasonLog(isPitcher: false, series: series, line: { $0.line },
+                                       cells: { battingGameCells($0.line.asGameLog, .init(avg: $0.avg, obp: $0.obp, slg: $0.slg, ops: $0.ops)) })
+            } else {
+                PostseasonBattingGameTable(series: series)
+            }
         } else if current == nil && vm.error == nil {
             ProgressView().frame(maxWidth: .infinity, minHeight: 140)
         } else {

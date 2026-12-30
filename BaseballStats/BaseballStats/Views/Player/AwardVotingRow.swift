@@ -50,8 +50,37 @@ struct AwardVotingResultsList: View {
 /// parallels the LeaderboardRow so the two list surfaces feel related.
 struct AwardVotingRow: View {
     let entry: AwardVotingEntry
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if typeSize.isAccessibilitySize { largeText } else { regular }
+    }
+
+    /// Side by side, the name shortened to "Yord…" at the accessibility text
+    /// sizes, so each fact has the width to itself.
+    private var largeText: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                rankBadge
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            Text(entry.player.name).font(.headline)
+            if let subtitle {
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text(pointsWonText).font(.subheadline.weight(.semibold)).monospacedDigit()
+            if let votesFirst = entry.votes_first, votesFirst > 0 {
+                Text("\(votesFirst) 1st-place").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 6)
+    }
+
+    private var regular: some View {
         // .top alignment keeps the rank badge and points column
         // anchored to the top of the name when the subtitle wraps to
         // a second line (Ohtani-style two-way stat rows). Without it
@@ -111,7 +140,7 @@ struct AwardVotingRow: View {
             .font(.callout.weight(.bold))
             .monospacedDigit()
             .foregroundStyle(isTopThree ? Color.white : Color.primary)
-            .frame(width: 28, height: 28)
+            .modifier(BadgeFrame(side: 28))
             .background(
                 Circle().fill(
                     isTopThree

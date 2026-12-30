@@ -240,13 +240,24 @@ struct LeagueRankingsCard: View {
             .font(.caption.weight(.bold))
             .monospacedDigit()
             .foregroundStyle(isTopThree ? Color.white : Color.primary)
-            .frame(width: 26, height: 26)
+            .modifier(BadgeFrame(side: 26))
             .background(
                 Circle()
                     .fill(isTopThree
                           ? Color.accentColor
                           : Color(.secondarySystemFill))
             )
+    }
+}
+
+/// A rank badge's square: fixed, and growing with its number only at the accessibility sizes.
+struct BadgeFrame: ViewModifier {
+    let side: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var scale: CGFloat = 1
+    func body(content: Content) -> some View {
+        let k = typeSize.isAccessibilitySize ? scale : 1
+        content.lineLimit(1).fixedSize().frame(width: side * k, height: side * k)
     }
 }
 

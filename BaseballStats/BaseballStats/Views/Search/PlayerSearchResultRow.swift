@@ -13,6 +13,7 @@ struct PlayerSearchResultRow: View {
     let player: PlayerSearchResult
     /// Someone else in this list has the same name, so the years go beside it.
     var sharesName = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // RECLAIMED. This is the same shape as LeaderboardRow — a full-width
@@ -25,8 +26,9 @@ struct PlayerSearchResultRow: View {
                 HStack(spacing: 6) {
                     nameText
                         .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
+                        .multilineTextAlignment(.leading)
 
                     // Recent-form accent next to the name; hidden for
                     // nil/neutral. Same icon/color as the profile meter.
@@ -41,7 +43,8 @@ struct PlayerSearchResultRow: View {
                     Text(positionLine)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .multilineTextAlignment(.leading)
                 }
 
                 if !sharesName, let careerYears = player.careerYears {

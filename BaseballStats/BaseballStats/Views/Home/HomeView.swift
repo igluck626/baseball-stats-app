@@ -1348,8 +1348,26 @@ struct HomeSectionHeader<Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // The title and its link broke words ("Lead-ers") side by side at the
+        // accessibility sizes, so the link goes under it there.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                trailing
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+        } else {
+            oneLine
+        }
+    }
+
+    private var oneLine: some View {
         HStack(spacing: 10) {
             Capsule()
                 // Brighten the team-color accent in dark mode so dark teams
@@ -1498,6 +1516,7 @@ enum HomeGameUtils {
 /// row navigates to the player profile; "See All Stats ›" opens
 /// the deeper sheet with the full per-category list.
 private struct TeamLeadersSection: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let leaders: TeamLeaders?
     let isLoading: Bool
     let tint: Color
@@ -1631,16 +1650,26 @@ private struct TeamLeadersSection: View {
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(rank == 1 ? tint : .secondary)
-                .frame(width: 24, alignment: .leading)
-            Text(card.player.name)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 8)
-            Text(formatLeaderValue(card.value, stat: card.stat))
-                .font(.subheadline.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
+                .fixedSize()
+                .frame(minWidth: 24, alignment: .leading)
+            // Beside its number a long name broke in two at the accessibility
+            // sizes ("Fred-die"), so the number goes under it there.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                Text(card.player.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.8)
+                    .multilineTextAlignment(.leading)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                Text(formatLeaderValue(card.value, stat: card.stat))
+                    .font(.subheadline.weight(.bold))
+                    .monospacedDigit()
+                    .fixedSize()
+                    .foregroundStyle(.primary)
+            }
+            if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
         }
         .contentShape(Rectangle())
     }
@@ -1712,8 +1741,14 @@ private struct TeamToolsCard: View {
         tint.readableTeamText(dark: colorScheme == .dark)
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// At the accessibility sizes the icon and the count badge would leave the
+    /// words no room ("In-jury Re-port"), so the words, which say the count too,
+    /// have the row to themselves.
+    private var wordsOnly: Bool { typeSize.isAccessibilitySize }
+
     /// Divider starts after the icon (leading inset) like a grouped list.
-    private static let dividerInset: CGFloat = 58
+    private var dividerInset: CGFloat { wordsOnly ? 14 : 58 }
 
     private var injuryCaption: String {
         injuryCount == 1 ? "1 injured player" : "\(injuryCount) injured players"
@@ -1747,7 +1782,7 @@ private struct TeamToolsCard: View {
     }
 
     private var divider: some View {
-        Divider().padding(.leading, Self.dividerInset)
+        Divider().padding(.leading, dividerInset)
     }
 
     private func row(
@@ -1759,14 +1794,16 @@ private struct TeamToolsCard: View {
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(iconTint)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(iconTint.opacity(0.15))
-                    )
+                if !wordsOnly {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(iconTint)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(iconTint.opacity(0.15))
+                        )
+                }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
@@ -1779,7 +1816,7 @@ private struct TeamToolsCard: View {
 
                 Spacer(minLength: 8)
 
-                if let badge {
+                if let badge, !wordsOnly {
                     Text("\(badge)")
                         .font(.caption.weight(.bold))
                         .monospacedDigit()

@@ -66,6 +66,7 @@ struct RecentGamesSection: View {
     let isPitcher: Bool
     let season: Int
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var vm: RecentGamesViewModel
     /// User-selected window. Defaults to Last 10 — the same default the
     /// Game Logs splits row falls back to when the user hasn't tapped
@@ -129,7 +130,12 @@ struct RecentGamesSection: View {
         } else if let error = vm.error, vm.splits == nil {
             placeholderRow(error)
         } else if let splits = vm.splits {
-            statsTable(for: snapshot(from: splits))
+            if typeSize.isAccessibilitySize {
+                LargeTextStatTable(rows: [.init(id: 0, name: window.label, detail: nil,
+                                                cells: snapshot(from: splits).splitCells(isPitcher: isPitcher), bold: false)])
+            } else {
+                statsTable(for: snapshot(from: splits))
+            }
         } else {
             placeholderRow("No recent games for \(String(season))")
         }

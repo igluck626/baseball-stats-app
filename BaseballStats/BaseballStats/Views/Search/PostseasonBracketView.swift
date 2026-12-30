@@ -295,10 +295,34 @@ struct PostseasonBracketView: View {
 /// winner is found — never fabricated.
 private struct ModernBracketView: View {
     let bracket: ModernBracket
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        BracketTreeCanvas(layout: Self.layout(bracket)) { item in
-            SeriesBox(series: item.cell, isFinal: item.isFinal)
+        if typeSize.isAccessibilitySize {
+            largeText
+        } else {
+            BracketTreeCanvas(layout: Self.layout(bracket)) { item in
+                SeriesBox(series: item.cell, isFinal: item.isFinal)
+            }
+        }
+    }
+
+    /// The boxes can't hold the accessibility sizes, so the rounds are listed
+    /// down the page, the World Series first.
+    private var largeText: some View {
+        let b = bracket
+        let rounds: [(name: String, series: [PostseasonSeries])] = [
+            ("World Series", [b.worldSeries]), ("Championship Series", [b.alChampionship, b.nlChampionship]),
+            ("Division Series", b.alDivision + b.nlDivision), ("Wild Card", b.alWildCard + b.nlWildCard),
+        ].filter { !$0.1.isEmpty }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(rounds, id: \.name) { round in
+                    Text(round.name).font(.headline).accessibilityAddTraits(.isHeader)
+                    ForEach(round.series) { SeriesBox(series: $0, isFinal: round.name == "World Series") }
+                }
+            }
+            .padding(16)
         }
     }
 
@@ -326,6 +350,7 @@ private struct ModernBracketView: View {
 private struct SeriesBox: View {
     let series: PostseasonSeries
     var isFinal: Bool = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -337,7 +362,7 @@ private struct SeriesBox: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .frame(width: BracketMetrics.history.boxW)
+        .frame(width: typeSize.isAccessibilitySize ? nil : BracketMetrics.history.boxW)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(isFinal
@@ -429,13 +454,17 @@ private struct PostseasonListView: View {
 private struct PostseasonListRow: View {
     let series: PostseasonSeries
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(series.round)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 10) {
+            // Side by side where they fit, else one over the other.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 teamLabel(code: series.winner, games: series.winnerGames, isWinner: true)
                 Text("def.")
                     .font(.caption2)
@@ -487,8 +516,25 @@ private struct ChampionsListView: View {
 private struct ChampionRow: View {
     let champion: WorldSeriesChampion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(champion.year)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Text("\(teamAbbreviation(for: champion.winner))").font(.subheadline.weight(.bold))
+                    + Text(" def. \(teamAbbreviation(for: champion.loser))").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(champion.winnerGames)–\(champion.loserGames)").font(.subheadline.weight(.semibold))
+            }
+            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        } else {
+            oneLine
+        }
+    }
+
+    private var oneLine: some View {
         HStack(spacing: 10) {
             Text(String(champion.year))
                 .font(.subheadline.weight(.semibold))

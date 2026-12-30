@@ -256,7 +256,8 @@ struct LargeTextLinescore: View {
     }
 }
 
-/// The batting and pitching tables at the accessibility text sizes. A name there
+/// A stat table at the accessibility text sizes: the box score's, the standings,
+/// a player's seasons and his game logs. A name there
 /// is nearly as wide as the phone, so it gets its own line, which stays put while
 /// the numbers under it scroll sideways. Every number carries its stat's name:
 /// one heading at the top would be a screen away from most of the players.
@@ -270,6 +271,20 @@ struct LargeTextStatTable: View {
         var indented = false
         var highlight: Color? = nil
         var onTap: (() -> Void)? = nil
+        /// Opens a team's page instead of `onTap`.
+        var link: TeamDestination? = nil
+        /// The club whose colour leads the name.
+        var swatch: String? = nil
+        /// Marks after the name, in their own colours (a clinch letter, a star).
+        var marks: Text? = nil
+        /// Colours for some of the numbers, by column.
+        var tints: [Int: Color] = [:]
+        /// nil: bold for a totals row and a highlighted one.
+        var bold: Bool? = nil
+        /// A tap on the numbers, and its name for VoiceOver.
+        var numbersAction: (name: String, run: () -> Void)? = nil
+        /// One more cell after the numbers (a season's awards).
+        var trailing: AnyView? = nil
 
         /// "AB 4, R 1, H 2" — VoiceOver's reading of the numbers.
         var spoken: String {
@@ -277,6 +292,7 @@ struct LargeTextStatTable: View {
         }
     }
     let rows: [Row]
+    @ScaledMetric(relativeTo: .caption) private var swatchHeight: CGFloat = 14
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -285,9 +301,11 @@ struct LargeTextStatTable: View {
                     // Not a GridRow, so it spans every column.
                     name(row)
                     GridRow {
-                        ForEach(row.cells.indices, id: \.self) { i in cell(row.cells[i], row) }
+                        ForEach(row.cells.indices, id: \.self) { i in
+                            cell(i, row).accessibilityHidden(true)      // read with the name
+                        }
+                        if let trailing = row.trailing { trailing.gridColumnAlignment(.leading) }
                     }
-                    .accessibilityHidden(true)      // read with the name
                     if row.id != rows.last?.id { Divider().padding(.vertical, 6) }
                 }
             }
@@ -296,34 +314,65 @@ struct LargeTextStatTable: View {
 
     @ViewBuilder
     private func name(_ row: Row) -> some View {
-        let label = (Text(row.name).font(.caption.weight(.semibold))
-            + Text(row.detail.map { " " + $0.replacingOccurrences(of: " ", with: "\u{00A0}") } ?? "").font(.caption2).foregroundStyle(.secondary))
+        let text = (Text(row.name).font(.caption.weight(.semibold))
+            + Text(row.detail.map { " " + $0.replacingOccurrences(of: " ", with: "\u{00A0}") } ?? "").font(.caption2).foregroundStyle(.secondary)
+            + (row.marks.map { Text(" ") + $0 } ?? Text("")))
             .multilineTextAlignment(.leading)
+        let label = HStack(spacing: 8) {
+            if let code = row.swatch { TeamColorSwatch(code: code, height: swatchHeight) }
+            text
+        }
             .padding(.leading, row.indented ? 12 : 0)
             .containerRelativeFrame(.horizontal, alignment: .leading)
             .background(row.highlight.map { $0.opacity(TeamColors.markerWash) } ?? .clear,
                         in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         Group {
-            if let tap = row.onTap {
+            if let link = row.link {
+                NavigationLink(value: link) { label }.buttonStyle(.plain).accessibilityHint("Opens the team page")
+            } else if let tap = row.onTap {
                 Button(action: tap) { label }.buttonStyle(.plain)
             } else {
                 label
             }
         }
         .accessibilityValue(row.spoken)
+        .modifier(NamedAction(action: row.numbersAction))
         .visualEffect { view, geo in
             view.offset(x: max(0, -geo.frame(in: .scrollView(axis: .horizontal)).minX))
         }
-        .gridCellColumns(max(1, row.cells.count))
+        .gridCellColumns(max(1, columns))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func cell(_ c: (stat: String, value: String), _ row: Row) -> some View {
-        VStack(alignment: .trailing, spacing: 0) {
+    /// The widest row's columns, which every name spans.
+    private var columns: Int { rows.map { $0.cells.count + ($0.trailing == nil ? 0 : 1) }.max() ?? 1 }
+
+    private struct NamedAction: ViewModifier {
+        let action: (name: String, run: () -> Void)?
+        func body(content: Content) -> some View {
+            if let action { content.accessibilityAction(named: action.name, action.run) } else { content }
+        }
+    }
+
+    @ViewBuilder
+    private func cell(_ i: Int, _ row: Row) -> some View {
+        let number = number(i, row)
+        if let action = row.numbersAction {
+            number.contentShape(Rectangle()).onTapGesture(perform: action.run)
+        } else {
+            number
+        }
+    }
+
+    private func number(_ i: Int, _ row: Row) -> some View {
+        let c = row.cells[i]
+        let bold = row.bold ?? (row.onTap == nil || row.highlight != nil)
+        return VStack(alignment: .trailing, spacing: 0) {
             Text(c.value.isEmpty ? "" : c.stat).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-            Text(c.value).font(.caption.weight(row.onTap == nil || row.highlight != nil ? .bold : .regular))
+            Text(c.value).font(.caption.weight(bold || row.tints[i] != nil ? .bold : .regular))
                 .monospacedDigit()
+                .foregroundStyle(row.tints[i] ?? .primary)
         }
         .lineLimit(1)
         .fixedSize()

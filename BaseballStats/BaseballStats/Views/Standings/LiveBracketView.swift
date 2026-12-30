@@ -99,9 +99,12 @@ struct LiveBracketView: View {
     /// Type size makes a larger bracket to scroll rather than text that
     /// overflows fixed boxes.
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if let layout = Self.layout(bracket, metrics: BracketMetrics.live.scaled(scale)) {
+        if typeSize.isAccessibilitySize, bracket.isDrawable {
+            largeText
+        } else if let layout = Self.layout(bracket, metrics: BracketMetrics.live.scaled(scale)) {
             BracketTreeCanvas(layout: layout, fitsWidth: true, opensAtEnd: bracket.worldSeriesEnd != nil) { item in
                 Button { onSelect(item.cell) } label: {
                     SlotBox(slot: item.cell, isFinal: item.isFinal, width: layout.metrics.boxW,
@@ -114,6 +117,34 @@ struct LiveBracketView: View {
             }
         } else {
             UntrustedSeedsList(bracket: bracket, onSelect: onSelect)
+        }
+    }
+
+    /// One box is wider than a phone at the accessibility sizes, so the rounds are
+    /// listed down the page: the World Series first once it's over, else last.
+    private var largeText: some View {
+        func slots(_ kinds: [String]) -> [BracketSlot] {
+            [bracket.al, bracket.nl].compactMap { $0 }.flatMap { lg in kinds.compactMap { lg.slot($0) } }
+        }
+        let rounds: [(name: String, slots: [BracketSlot])] = [
+            ("Wild Card", slots(["WC-4v5", "WC-3v6"])), ("Division Series", slots(["DS-1", "DS-2"])),
+            ("Championship Series", slots(["CS"])), ("World Series", [bracket.worldSeries].compactMap { $0 }),
+        ]
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(bracket.worldSeriesEnd != nil ? rounds.reversed() : rounds, id: \.name) { round in
+                    Text(round.name).font(.headline).accessibilityAddTraits(.isHeader)
+                    ForEach(round.slots, id: \.id) { slot in
+                        Button { onSelect(slot) } label: {
+                            SlotBox(slot: slot, isFinal: round.name == "World Series", width: nil, height: nil)
+                        }
+                        .buttonStyle(.plain)
+                        .allowsHitTesting(slot.series != nil)
+                        .accessibilityHint(slot.series == nil ? "" : "Shows the games")
+                    }
+                }
+            }
+            .padding(16)
         }
     }
 
@@ -137,8 +168,9 @@ struct LiveBracketView: View {
 struct SlotBox: View {
     let slot: BracketSlot
     var isFinal = false
-    let width: CGFloat
-    let height: CGFloat
+    /// nil: as wide as the page and as tall as its text (the large-text list).
+    let width: CGFloat?
+    let height: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -149,12 +181,14 @@ struct SlotBox: View {
             Text(slot.statusLine)
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(slot.state == .inProgress ? Color.accentColor : .secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .lineLimit(width == nil ? nil : 1)
+                .minimumScaleFactor(width == nil ? 1 : 0.8)
+                .multilineTextAlignment(.leading)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(width: width, height: height, alignment: .leading)
+        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(isFinal

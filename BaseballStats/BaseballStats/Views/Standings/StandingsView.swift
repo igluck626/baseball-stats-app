@@ -535,6 +535,7 @@ struct StandingsView: View {
 /// stat columns can be swiped to reveal WCGB / L10 / STRK / HOME /
 /// AWAY / RDIFF on narrower screens.
 private struct DivisionCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     /// Fills a wide window (`StandingsStretch`); 1 on a phone.
     private var stretch: CGFloat { StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical)) }
@@ -602,6 +603,14 @@ private struct DivisionCard: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
 
+            if typeSize.isAccessibilitySize {
+                LargeTextStatTable(rows: teams.enumerated().map { i, team in
+                    largeStandingsRow(i, statsRow(team), isFavorite: team.team_id != nil && team.team_id == favoriteCode,
+                                      highlight: team.team_id.map(holders.contains) == true ? .green : nil)
+                })
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            } else {
             HStack(spacing: 0) {
                 frozenPane
                     .frame(width: StandingsLayout.identityWidth * stretch)
@@ -613,6 +622,7 @@ private struct DivisionCard: View {
                     scrollablePane
                 }
             }
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
@@ -623,6 +633,28 @@ private struct DivisionCard: View {
     /// Green for a club in the playoffs through the wild card.
     private func rowBackground(_ team: TeamStanding) -> Color {
         team.team_id.map(holders.contains) == true ? Color.green.opacity(0.12) : .clear
+    }
+
+    private func statsRow(_ team: TeamStanding) -> ScrollableStatsRow {
+        // GB here is games back from the team's DIVISION leader
+        // (the raw backend `games_back`), not from the top of
+        // this wildcard list — so leadership is the backend's
+        // rank (1 = division leader), never list position, and
+        // there is no first-row "—". Rank-1 teams don't appear
+        // in wildcard lists, so the check is effectively always
+        // false. `leader` is that division's leader in a past season,
+        // whose rows don't carry GB, and nil in the current one.
+        ScrollableStatsRow(
+            stretch: stretch,
+            team: team,
+            leader: team.division.flatMap { divisionLeaders[$0] },
+            isLeader: team.rank == 1,
+            isHistorical: isHistorical,
+            adjustment: adjustment(for: team),
+            gbOverride: gbOverride(for: team),
+            lastTenOverride: lastTen(for: team),
+            wildcardContenders: wildcardContenders
+        )
     }
 
     private var frozenPane: some View {
@@ -648,25 +680,7 @@ private struct DivisionCard: View {
             ScrollableStatsHeader(stretch: stretch, isHistorical: isHistorical)
             Divider().opacity(0.4)
             ForEach(Array(teams.enumerated()), id: \.offset) { index, team in
-                // GB here is games back from the team's DIVISION leader
-                // (the raw backend `games_back`), not from the top of
-                // this wildcard list — so leadership is the backend's
-                // rank (1 = division leader), never list position, and
-                // there is no first-row "—". Rank-1 teams don't appear
-                // in wildcard lists, so the check is effectively always
-                // false. `leader` is that division's leader in a past season,
-                // whose rows don't carry GB, and nil in the current one.
-                ScrollableStatsRow(
-                    stretch: stretch,
-                    team: team,
-                    leader: team.division.flatMap { divisionLeaders[$0] },
-                    isLeader: team.rank == 1,
-                    isHistorical: isHistorical,
-                    adjustment: adjustment(for: team),
-                    gbOverride: gbOverride(for: team),
-                    lastTenOverride: lastTen(for: team),
-                    wildcardContenders: wildcardContenders,
-                )
+                statsRow(team)
                 .background(rowBackground(team))
                 if index != teams.indices.last {
                     Divider().opacity(0.4)
@@ -889,6 +903,7 @@ private func formatDiff(_ value: Int?) -> String {
 /// view — the row structures on the two sides must match index-
 /// for-index so heights line up across the column gap.
 private struct LeagueTable: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     /// Fills a wide window (`StandingsStretch`); 1 on a phone.
     private var stretch: CGFloat { StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical)) }
@@ -966,7 +981,36 @@ private struct LeagueTable: View {
         }
     }
 
+    /// One division after another, each with its own title and numbers.
+    private var largeText: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(divisions.enumerated()), id: \.element.code) { idx, group in
+                if idx > 0 { Divider() }
+                Text("\(leagueLabel) \(Self.divisionName[group.code] ?? group.code)")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                LargeTextStatTable(rows: group.teams.enumerated().map { i, team in
+                    largeStandingsRow(i, statsRow(team, leader: group.teams.first), isFavorite: isFavorite(team), highlight: nil)
+                })
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func statsRow(_ team: TeamStanding, leader: TeamStanding?) -> ScrollableStatsRow {
+        ScrollableStatsRow(stretch: stretch, team: team, leader: leader, isLeader: team.rank == 1,
+                           isHistorical: isHistorical, adjustment: adjustment(for: team),
+                           gbOverride: gbOverride(for: team), lastTenOverride: lastTen(for: team),
+                           wildcardContenders: wildcardContenders)
+    }
+
     var body: some View {
+        if typeSize.isAccessibilitySize { largeText } else { table }
+    }
+
+    private var table: some View {
         HStack(spacing: 0) {
             frozenPane
                 .frame(width: StandingsLayout.identityWidth * stretch)
@@ -1029,17 +1073,7 @@ private struct LeagueTable: View {
                 ScrollableStatsHeader(stretch: stretch, isHistorical: isHistorical)
                 Divider().opacity(0.4)
                 ForEach(Array(group.teams.enumerated()), id: \.offset) { tIdx, team in
-                    ScrollableStatsRow(
-                    stretch: stretch,
-                        team: team,
-                        leader: group.teams.first,
-                        isLeader: team.rank == 1,
-                        isHistorical: isHistorical,
-                        adjustment: adjustment(for: team),
-                        gbOverride: gbOverride(for: team),
-                        lastTenOverride: lastTen(for: team),
-                        wildcardContenders: wildcardContenders
-                    )
+                    statsRow(team, leader: group.teams.first)
                     if tIdx != group.teams.indices.last {
                         Divider().opacity(0.25)
                     }
@@ -1262,10 +1296,11 @@ private struct ScrollableStatsRow: View {
     /// the backend's first-WC-anchored WCGB to the display convention.
     var wildcardContenders: [TeamStanding] = []
 
-    var body: some View {
+    /// Every column as shown, in order: stat and value. The large-text table
+    /// prints the same list (`largeStandingsRow`).
+    var cells: [(stat: String, value: String)] {
         let wDelta = adjustment?.wDelta ?? 0
         let lDelta = adjustment?.lDelta ?? 0
-        let adjusted = wDelta > 0 || lDelta > 0
         let adjW = team.W.map { $0 + wDelta }
         let adjL = team.L.map { $0 + lDelta }
         // GB / WCGB: use the recomputed override when present (routed
@@ -1305,19 +1340,38 @@ private struct ScrollableStatsRow: View {
         let rs = gbOverride?.runsScored  ?? team.runs_scored
         let ra = gbOverride?.runsAllowed ?? team.runs_allowed
         let diff: Int? = (rs != nil || ra != nil) ? ((rs ?? 0) - (ra ?? 0)) : nil
-        return HStack(spacing: 0) {
-            statCell(formatInt(adjW), width: StandingsLayout.cell * stretch)
-            wlLossCell(adjL, dagger: adjusted, width: StandingsLayout.cell * stretch)
-            statCell(pctText, width: StandingsLayout.pct * stretch)
-            statCell(gbText, width: StandingsLayout.gb * stretch, dim: gbText == "—")
-            if !isHistorical {
-                statCell(wcgbText, width: StandingsLayout.gb * stretch, dim: true)
-                statCell(lastTenText, width: StandingsLayout.record * stretch)
-                statCell(strkText, width: StandingsLayout.streak * stretch)
-                statCell(homeText, width: StandingsLayout.record * stretch)
-                statCell(awayText, width: StandingsLayout.record * stretch)
+        var out = [("W", formatInt(adjW)), ("L", formatInt(adjL)), ("PCT", pctText), ("GB", gbText)]
+        if !isHistorical {
+            out += [("WCGB", wcgbText), ("L10", lastTenText), ("STRK", strkText), ("HOME", homeText), ("AWAY", awayText)]
+        }
+        out.append(("RDIFF", formatDiff(diff)))
+        return out.map { (stat: $0.0, value: $0.1) }
+    }
+
+    /// Today's results have moved this club's record off the official one.
+    var isAdjusted: Bool { (adjustment?.wDelta ?? 0) > 0 || (adjustment?.lDelta ?? 0) > 0 }
+
+    private static func width(_ stat: String) -> CGFloat {
+        switch stat {
+        case "W", "L":                return StandingsLayout.cell
+        case "PCT":                   return StandingsLayout.pct
+        case "GB", "WCGB":            return StandingsLayout.gb
+        case "STRK":                  return StandingsLayout.streak
+        case "RDIFF":                 return StandingsLayout.diff
+        default:                      return StandingsLayout.record
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(cells, id: \.stat) { c in
+                let width = Self.width(c.stat) * stretch
+                if c.stat == "L" {
+                    wlLossCell(c.value, dagger: isAdjusted, width: width)
+                } else {
+                    statCell(c.value, width: width, dim: c.stat == "WCGB" || (c.stat == "GB" && c.value == "—"))
+                }
             }
-            statCell(formatDiff(diff), width: StandingsLayout.diff * stretch)
         }
         .font(.subheadline)
         .padding(.trailing, StandingsLayout.trailing)
@@ -1336,8 +1390,8 @@ private struct ScrollableStatsRow: View {
     /// superscript at the top-trailing corner — overlaid outside the
     /// fixed-width frame so it never shifts the L value off its
     /// right-aligned baseline. Explained by the legend at the bottom.
-    private func wlLossCell(_ value: Int?, dagger: Bool, width: CGFloat) -> some View {
-        Text(formatInt(value))
+    private func wlLossCell(_ value: String, dagger: Bool, width: CGFloat) -> some View {
+        Text(value)
             .monospacedDigit()
             .foregroundStyle(.primary)
             .frame(width: width, alignment: .trailing)
@@ -1350,6 +1404,33 @@ private struct ScrollableStatsRow: View {
                 }
             }
     }
+}
+
+// MARK: - The accessibility text sizes
+
+/// A club's row in `LargeTextStatTable`: its name and marks over the same
+/// numbers the regular row shows.
+private func largeStandingsRow(_ id: Int, _ row: ScrollableStatsRow, isFavorite: Bool, highlight: Color?) -> LargeTextStatTable.Row {
+    let team = row.team
+    var marks: [Text] = []
+    if isFavorite {
+        marks.append(Text(Image(systemName: "star.fill")).font(.caption2).foregroundStyle(Color(red: 0.85, green: 0.65, blue: 0.13))
+            .accessibilityLabel("Favorite team"))
+    }
+    if let badge = clinchBadgeFor(team.clinch_indicator) {
+        marks.append(Text(badge.letter).bold().foregroundStyle(badge.color))
+    }
+    if row.isLeader, let magic = team.shownMagicNumber {
+        marks.append(Text("M\(magic)").bold().foregroundStyle(Color.accentColor))
+    }
+    let code = team.team_id.flatMap { $0.isEmpty ? nil : $0 }
+    let cells = row.cells.map { ($0.stat, $0.stat == "L" && row.isAdjusted ? $0.value + "†" : $0.value) }
+    return .init(id: id, name: code.map { teamAbbreviation(for: $0) } ?? "—", detail: nil, cells: cells,
+                 highlight: highlight,
+                 link: code.flatMap { lahmanToBDLTeamId[$0] }.map { TeamDestination(bdlTeamId: $0) },
+                 swatch: code,
+                 marks: marks.isEmpty ? nil : marks.dropFirst().reduce(marks[0]) { $0 + Text(" ") + $1 },
+                 bold: false)
 }
 
 #Preview {

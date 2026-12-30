@@ -264,7 +264,7 @@ struct PlayerProfileScreen: View {
                                 // player's are at the foot of Overview, which a
                                 // retired one doesn't have.
                                 if viewModel.isRetired { retiredCareerCard }
-                                tabSelector
+                                tabSelector.id("tabs")
                                 tabContent
                             } else {
                                 loadingCard
@@ -380,7 +380,9 @@ struct PlayerProfileScreen: View {
                     // No animation — withAnimation here would interpolate
                     // the scroll offset over time and re-introduce the
                     // mid-transition layout glitches we're fixing.
-                    proxy.scrollTo("top", anchor: .top)
+                    // At the accessibility sizes the bio alone fills the screen,
+                    // so what was just picked would be out of sight.
+                    proxy.scrollTo(typeSize.isAccessibilitySize ? "tabs" : "top", anchor: .top)
                 }
             }
 
@@ -609,7 +611,8 @@ struct PlayerProfileScreen: View {
                     let line = Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .multilineTextAlignment(.leading)
                     // "RF · New York Yankees" opens the Yankees' page, for a
                     // player still playing (a retired man's last club isn't
                     // "his team") and only where this stack can push one.
@@ -1376,8 +1379,12 @@ struct PlayerProfileScreen: View {
         VStack(spacing: 10) {
             gridHeader(title: title, subtitle: subtitle)
             VStack(spacing: 8) {
-                statsLegacyRow(Array(items.prefix(5)))
-                statsLegacyRow(Array(items.dropFirst(5).prefix(5)))
+                if typeSize.isAccessibilitySize {
+                    statsLargeGrid(items.map { StatItem(label: $0.0, value: $0.1, rank: .unrankable) }, ranked: false)
+                } else {
+                    statsLegacyRow(Array(items.prefix(5)))
+                    statsLegacyRow(Array(items.dropFirst(5).prefix(5)))
+                }
             }
         }
         .modifier(GridCardChrome())
@@ -1402,8 +1409,12 @@ struct PlayerProfileScreen: View {
             // A card whose stats are never ranked (the postseason ones) keeps no line for ranks.
             let ranked = items.contains { $0.rank != .unrankable }
             VStack(spacing: 8) {
-                statsRankedRow(Array(items.prefix(5)), ranked: ranked)
-                statsRankedRow(Array(items.dropFirst(5).prefix(5)), ranked: ranked)
+                if typeSize.isAccessibilitySize {
+                    statsLargeGrid(items, ranked: ranked)
+                } else {
+                    statsRankedRow(Array(items.prefix(5)), ranked: ranked)
+                    statsRankedRow(Array(items.dropFirst(5).prefix(5)), ranked: ranked)
+                }
             }
         }
         .modifier(GridCardChrome())
@@ -1432,6 +1443,15 @@ struct PlayerProfileScreen: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The accessibility text sizes: two to a row, so the numbers stay one size.
+    private func statsLargeGrid(_ items: [StatItem], ranked: Bool) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 12) {
+            ForEach(items.indices, id: \.self) { i in
+                StatBlock(label: items[i].label, value: items[i].value, rank: ranked ? items[i].rank : nil)
+            }
+        }
     }
 
     private func statsLegacyRow(_ items: [(String, String)]) -> some View {
@@ -1568,7 +1588,11 @@ struct PlayerProfileScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 careerToolbar
                 leaderLegend
-                battingCareerTable(seasons: seasons, totals: career.career_totals)
+                if typeSize.isAccessibilitySize {
+                    largeBattingCareer(seasons: seasons, totals: career.career_totals)
+                } else {
+                    battingCareerTable(seasons: seasons, totals: career.career_totals)
+                }
                 // All-time MLB-wide career rankings card. Self-
                 // collapses when this player doesn't crack the top
                 // 100 in any tracked stat, so most names render
@@ -1594,7 +1618,11 @@ struct PlayerProfileScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 careerToolbar
                 leaderLegend
-                pitchingCareerTable(seasons: seasons, totals: career.career_totals)
+                if typeSize.isAccessibilitySize {
+                    largePitchingCareer(seasons: seasons, totals: career.career_totals)
+                } else {
+                    pitchingCareerTable(seasons: seasons, totals: career.career_totals)
+                }
                 AllTimeRankingsCard(
                     playerId: player.player_id,
                     isPitcher: true
@@ -1609,13 +1637,53 @@ struct PlayerProfileScreen: View {
     /// "Standard" preset label + filter button row above each career
     /// table. Tapping the slider button opens the column-filter sheet
     /// scoped to whichever role's table is showing.
+    @ViewBuilder
     private var careerToolbar: some View {
-        HStack(spacing: 8) {
-            Text("Standard")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-            Spacer()
-            comparePlayersButton
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    comparePlayersButton
+                    Spacer(minLength: 0)
+                    columnsButton
+                }
+                sortMenu
+            }
+            .padding(.horizontal, 4)
+        } else {
+            HStack(spacing: 8) {
+                Text("Standard")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                comparePlayersButton
+                columnsButton
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    /// The large-text table has no headings to tap, so its order is picked here.
+    private var sortMenu: some View {
+        let sort = showingBatting ? $ui.battingSort : $ui.pitchingSort
+        let stats = showingBatting
+            ? battingStats(visible: visibleBattingColumns) : pitchingStats(visible: visiblePitchingColumns)
+        return Menu {
+            Picker("Sort by", selection: Binding(get: { sort.wrappedValue.key },
+                                                 set: { sort.wrappedValue = CareerSort(key: $0, direction: .descending) })) {
+                ForEach(["Year", "Team"] + stats, id: \.self) { Text($0).tag($0) }
+            }
+            Picker("Order", selection: Binding(get: { sort.wrappedValue.direction },
+                                               set: { sort.wrappedValue.direction = $0 })) {
+                Text("High to low").tag(CareerSort.Direction.descending)
+                Text("Low to high").tag(CareerSort.Direction.ascending)
+            }
+        } label: {
+            Text("Sort: \(sort.wrappedValue.key) \(Image(systemName: sort.wrappedValue.direction == .descending ? "chevron.down" : "chevron.up"))")
+                .font(.caption.weight(.semibold))
+        }
+    }
+
+    private var columnsButton: some View {
             Button {
                 showingColumnFilter = true
             } label: {
@@ -1624,8 +1692,6 @@ struct PlayerProfileScreen: View {
                     .foregroundStyle(.secondary)
             }
             .accessibilityLabel("Choose columns")
-        }
-        .padding(.horizontal, 4)
     }
 
     /// Capsule entry point to the cross-player comparison, seeded with
@@ -1641,6 +1707,8 @@ struct PlayerProfileScreen: View {
                     .font(.caption2)
                 Text("Compare")
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .foregroundStyle(selectionTint.readableTeamText(dark: colorScheme == .dark))
             .padding(.horizontal, 10)
@@ -1656,14 +1724,16 @@ struct PlayerProfileScreen: View {
     /// renders in its exact cell color — blue for league, gold for majors
     /// — so the legend doubles as a visual cheat sheet.
     private var leaderLegend: some View {
-        HStack(spacing: 14) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 14))
+        return layout {
             Text("League leader")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(LeaderTint.leagueBlue)
             Text("Majors leader")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(LeaderTint.gold)
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
         }
         .padding(.horizontal, 4)
     }
@@ -1686,6 +1756,75 @@ struct PlayerProfileScreen: View {
     /// How far under the page's top edge the career table's headings stop: clear
     /// of the player's name where that floats over the page.
     private var headingsTop: CGFloat { nameFloats ? 52 : 0 }
+
+    // MARK: The career tables at the accessibility text sizes
+
+    private func largeSeasonRow(_ index: Int, year: Int?, team: String?, league: String?, allTeams: Bool,
+                                leaders: [String: String]?, cells: [(stat: String, value: String)]) -> LargeTextStatTable.Row {
+        let age = formatAge(seasonYear: year, birthYear: player.birth_year, birthMonth: player.birth_month,
+                            birthDay: player.birth_day)
+        let selected = year.map(selectedSeasons.contains) ?? false
+        var tints: [Int: Color] = [:]
+        for (i, c) in cells.enumerated() {
+            switch leaders?[c.stat] {
+            case "majors": tints[i] = LeaderTint.gold
+            case "league": tints[i] = LeaderTint.leagueBlue
+            default: break
+            }
+        }
+        let awards = year.flatMap { viewModel.awardsByYear[$0] }
+        let chips = CareerAwardChipsCell(year: year, league: league, awardYear: awards,
+                                         onAwardTap: { presentingVoting = $0 }, large: true)
+        return .init(
+            // Spaced out so a traded season's clubs fit between two seasons.
+            id: index * 20,
+            name: "\(formatYear(year)) · " + (allTeams ? TradedLayout.allTeamsLabel : displayTeamCode(team, season: year, league: league)),
+            detail: "Age \(age)", cells: cells, highlight: selected ? selectionTint : nil,
+            onTap: year.map { y in { jumpToGameLogs(year: y) } },
+            tints: tints, bold: false,
+            numbersAction: year.map { y in (selected ? "Unselect season" : "Select season to compare", { toggleSeasonSelection(y) }) },
+            trailing: chips.isEmpty ? nil : AnyView(chips))
+    }
+
+    /// A traded season's clubs, always listed: there is no column to fold them into.
+    private func largeClubRows(_ index: Int, year: Int?, clubs: [ClubLine]?,
+                               cells: (ClubLine) -> [(stat: String, value: String)]) -> [LargeTextStatTable.Row] {
+        (clubs ?? []).enumerated().map { n, club in
+            .init(id: index * 20 + n + 1, name: displayTeamCode(club.team, season: year), detail: formatYear(year),
+                  cells: cells(club), indented: true, bold: false)
+        }
+    }
+
+    private func largeCareerCard(_ rows: [LargeTextStatTable.Row]) -> some View {
+        LargeTextStatTable(rows: rows)
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func largeBattingCareer(seasons: [CareerSeason], totals: CareerTotals?) -> some View {
+        let traded = viewModel.seasonTeams?.battingByYear ?? [:]
+        let rows = sortBatting(seasons, by: battingSort).enumerated().flatMap { i, s in
+            let clubs = s.year.flatMap { traded[$0]?.teams }
+            return [largeSeasonRow(i, year: s.year, team: s.team, league: s.league, allTeams: clubs != nil,
+                                   leaders: s.leaders, cells: battingCells(s, visible: visibleBattingColumns))]
+                + largeClubRows(i, year: s.year, clubs: clubs) { battingCells($0, visible: visibleBattingColumns) }
+        }
+        return largeCareerCard(rows + [.init(id: -1, name: "Career", detail: nil,
+            cells: battingCells(BattingCareerAgg.compute(seasons: seasons), totals, visible: visibleBattingColumns))])
+    }
+
+    private func largePitchingCareer(seasons: [PitcherCareerSeason], totals: PitcherCareerTotals?) -> some View {
+        let traded = viewModel.seasonTeams?.pitchingByYear ?? [:]
+        let rows = sortPitching(seasons, by: pitchingSort).enumerated().flatMap { i, s in
+            let clubs = s.year.flatMap { traded[$0]?.teams }
+            return [largeSeasonRow(i, year: s.year, team: s.team, league: s.league, allTeams: clubs != nil,
+                                   leaders: s.leaders, cells: pitchingCells(s, visible: visiblePitchingColumns))]
+                + largeClubRows(i, year: s.year, clubs: clubs) { pitchingCells($0, visible: visiblePitchingColumns) }
+        }
+        return largeCareerCard(rows + [.init(id: -1, name: "Career", detail: nil,
+            cells: pitchingCells(PitchingCareerAgg.compute(seasons: seasons), totals, visible: visiblePitchingColumns))])
+    }
 
     private func battingCareerTable(seasons: [CareerSeason], totals: CareerTotals?) -> some View {
         let sorted = sortBatting(seasons, by: battingSort)
@@ -2018,6 +2157,8 @@ enum RankSlot: Hashable {
     case rank(BestRank)
     case outside
     case unrankable
+
+    var isShown: Bool { if case .rank = self { return true } else { return false } }
 }
 
 /// One cell on the current-season grid: value + label + rank slot.
@@ -2036,6 +2177,12 @@ private struct StatBlock: View {
     /// by career cards; non-nil renders the three-line current-season
     /// cell with a rank label beneath the stat label.
     let rank: RankSlot?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The fixed small type under the number; it grows only at the accessibility sizes.
+    private func small(_ size: CGFloat, _ weight: Font.Weight) -> Font {
+        typeSize.isAccessibilitySize ? .caption2.weight(weight) : .system(size: size, weight: weight)
+    }
 
     init(label: String, value: String, rank: RankSlot? = nil) {
         self.label = label
@@ -2053,10 +2200,11 @@ private struct StatBlock: View {
                 .minimumScaleFactor(0.4)
                 .padding(.horizontal, 4)      // or "135" and "618" read as one number there
             Text(label)
-                .font(.system(size: 9, weight: .bold))
+                .font(small(9, .bold))
                 .foregroundStyle(.secondary)
                 .tracking(0.6)
-            if let rank {
+            // The large grid has no row of numbers to keep level, so it holds no empty line.
+            if let rank, !typeSize.isAccessibilitySize || rank.isShown {
                 rankLine(rank)
             }
         }
@@ -2072,12 +2220,12 @@ private struct StatBlock: View {
             // than "3rd AL" and reads cleanly at .caption2 size; the
             // tier color carries the impressiveness signal.
             Text("\(r) · \(lg)")
-                .font(.system(size: 10, weight: .semibold))
+                .font(small(10, .semibold))
                 .foregroundStyle(rankTierColor(r))
                 .monospacedDigit()
         case .rank(.mlb(let r)):
             Text("\(r) · MLB")
-                .font(.system(size: 10, weight: .semibold))
+                .font(small(10, .semibold))
                 .foregroundStyle(rankTierColor(r))
                 .monospacedDigit()
         case .outside:
@@ -2085,7 +2233,7 @@ private struct StatBlock: View {
             // treatment as `.unrankable` so the cell only shows a
             // third line when there's an actual rank to display.
             Text("—")
-                .font(.system(size: 10, weight: .semibold))
+                .font(small(10, .semibold))
                 .hidden()
         case .unrankable:
             // Invisible placeholder so non-rankable cells (G, PA,
@@ -2097,7 +2245,7 @@ private struct StatBlock: View {
             // ShapeStyle conformer (`HierarchicalShapeStyle` etc.)
             // and leave the text visible in the system foreground.
             Text("—")
-                .font(.system(size: 10, weight: .semibold))
+                .font(small(10, .semibold))
                 .hidden()
         }
     }
@@ -2389,6 +2537,12 @@ private struct CareerAwardChipsCell: View {
     let league: String?
     let awardYear: PlayerAwardYear?
     let onAwardTap: (AwardVotingDestination) -> Void
+    /// The large-text table's cell: its own label, type that grows, its own width.
+    var large = false
+
+    var isEmpty: Bool { chipItems.isEmpty }
+    private var separatorFont: Font { large ? .caption : .system(size: 10) }
+    private var chipFont: Font { large ? .caption.weight(.semibold) : .system(size: 10, weight: .semibold) }
 
     /// One chip's content + style. Tappable chips carry a non-nil
     /// destination; inert chips leave it nil.
@@ -2399,6 +2553,18 @@ private struct CareerAwardChipsCell: View {
     }
 
     var body: some View {
+        if large {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("AWARDS").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                chipsRow
+            }
+            .fixedSize()
+        } else {
+            tableCell
+        }
+    }
+
+    private var tableCell: some View {
         HStack(spacing: 0) {
             // Leading vertical rule — separates the awards column
             // from the trailing stat cell on its left so the eye
@@ -2418,7 +2584,7 @@ private struct CareerAwardChipsCell: View {
             ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                 if idx > 0 {
                     Text(" · ")
-                        .font(.system(size: 10))
+                        .font(separatorFont)
                         .foregroundStyle(.tertiary)
                 }
                 chipView(item)
@@ -2487,7 +2653,7 @@ private struct CareerAwardChipsCell: View {
                 onAwardTap(dest)
             } label: {
                 Text(item.text)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(chipFont)
                     .monospacedDigit()
                     .foregroundStyle(item.color)
                     .underline()
@@ -2502,7 +2668,7 @@ private struct CareerAwardChipsCell: View {
             .buttonStyle(.plain)
         } else {
             Text(item.text)
-                .font(.system(size: 10, weight: .semibold))
+                .font(chipFont)
                 .monospacedDigit()
                 .foregroundStyle(item.color)
         }
@@ -3566,6 +3732,237 @@ private struct PitchingCareerScrollableClubRow: View {
         .padding(.trailing, 12)
         .frame(height: TradedLayout.clubRowHeight)
     }
+}
+
+// MARK: - Career cells for the large-text tables
+
+/// One stat list per kind of row, the regular tables' columns in their order
+/// with their formatting. `optional` columns show only when chosen.
+private func shownCells(_ all: [(stat: String, value: String, optional: Bool)], _ visible: Set<String>) -> [(stat: String, value: String)] {
+    all.filter { !$0.optional || visible.contains($0.stat) }.map { ($0.stat, $0.value) }
+}
+
+private func battingCells(_ season: CareerSeason, visible: Set<String>) -> [(stat: String, value: String)] {
+    return shownCells([
+        ("WAR", formatWAR(season.WAR), false),
+        ("oWAR", formatWAR(season.oWAR), false),
+        ("dWAR", formatWAR(season.dWAR), false),
+        ("G", formatCount(season.G), false),
+        ("PA", formatCount(season.PA), false),
+        ("AB", formatCount(season.AB), false),
+        ("R", formatCount(season.R), true),
+        ("H", formatCount(season.H), true),
+        ("2B", formatCount(season.doubles), true),
+        ("3B", formatCount(season.triples), true),
+        ("HR", formatCount(season.HR), true),
+        ("RBI", formatCount(season.RBI), true),
+        ("SB", formatCount(season.SB), true),
+        ("CS", formatCount(season.CS), true),
+        ("BB", formatCount(season.BB), true),
+        ("SO", formatCount(season.SO), true),
+        ("AVG", format3(season.BA), true),
+        ("OBP", format3(season.OBP), true),
+        ("SLG", format3(season.SLG), true),
+        ("OPS", format3(season.OPS), true),
+        ("OPS+", formatRoundedInt(season.OPS_plus), true),
+        ("wOBA", format3(season.wOBA), true),
+        ("K%", formatPct(season.K_pct), true),
+        ("BB%", formatPct(season.BB_pct), true),
+        ("TB", formatCount(seasonTB(season)), true),
+        ("GIDP", formatCount(season.GIDP), true),
+        ("HBP", formatCount(season.HBP), true),
+        ("SH", formatCount(season.SH), true),
+        ("SF", formatCount(season.SF), true),
+        ("IBB", formatCount(season.IBB), true),
+    ], visible)
+}
+
+private func battingCells(_ agg: BattingCareerAgg, _ totals: CareerTotals?, visible: Set<String>) -> [(stat: String, value: String)] {
+    return shownCells([
+        ("WAR", formatWAR(agg.war), false),
+        ("oWAR", formatWAR(agg.owar), false),
+        ("dWAR", formatWAR(agg.dwar), false),
+        ("G", formatCount(agg.g), false),
+        ("PA", formatCount(agg.pa), false),
+        ("AB", formatCount(agg.ab), false),
+        ("R", formatCount(agg.r), true),
+        ("H", formatCount(agg.h), true),
+        ("2B", formatCount(agg.dbl), true),
+        ("3B", formatCount(agg.trp), true),
+        ("HR", formatCount(agg.hr), true),
+        ("RBI", formatCount(agg.rbi), true),
+        ("SB", formatCount(agg.sb), true),
+        ("CS", formatCount(agg.cs), true),
+        ("BB", formatCount(agg.bb), true),
+        ("SO", formatCount(agg.so), true),
+        ("AVG", format3(agg.avg), true),
+        ("OBP", format3(agg.obp), true),
+        ("SLG", format3(agg.slg), true),
+        ("OPS", format3(agg.ops), true),
+        ("OPS+", formatRoundedInt(totals?.OPS_plus), true),
+        ("wOBA", format3(agg.woba), true),
+        ("K%", formatPct(agg.kPct), true),
+        ("BB%", formatPct(agg.bbPct), true),
+        ("TB", formatCount(agg.tb), true),
+        ("GIDP", formatCount(agg.gidp), true),
+        ("HBP", formatCount(agg.hbp), true),
+        ("SH", formatCount(agg.sh), true),
+        ("SF", formatCount(agg.sf), true),
+        ("IBB", formatCount(agg.ibb), true),
+    ], visible)
+}
+
+private func battingCells(_ c: ClubLine, visible: Set<String>) -> [(stat: String, value: String)] {
+    return shownCells([
+        ("WAR", "—", false),
+        ("oWAR", "—", false),
+        ("dWAR", "—", false),
+        ("G", formatCount(c.int("G")), false),
+        ("PA", formatCount(c.int("PA")), false),
+        ("AB", formatCount(c.int("AB")), false),
+        ("R", formatCount(c.int("R")), true),
+        ("H", formatCount(c.int("H")), true),
+        ("2B", formatCount(c.int("doubles")), true),
+        ("3B", formatCount(c.int("triples")), true),
+        ("HR", formatCount(c.int("HR")), true),
+        ("RBI", formatCount(c.int("RBI")), true),
+        ("SB", formatCount(c.int("SB")), true),
+        ("CS", formatCount(c.int("CS")), true),
+        ("BB", formatCount(c.int("BB")), true),
+        ("SO", formatCount(c.int("SO")), true),
+        ("AVG", format3(c.avg), true),
+        ("OBP", format3(c.obp), true),
+        ("SLG", format3(c.slg), true),
+        ("OPS", format3(c.ops), true),
+        ("OPS+", "—", true),
+        ("wOBA", format3(c.woba), true),
+        ("K%", formatPct(c.kPct), true),
+        ("BB%", formatPct(c.bbPct), true),
+        ("TB", formatCount(c.tb), true),
+        ("GIDP", formatCount(c.int("GIDP")), true),
+        ("HBP", formatCount(c.int("HBP")), true),
+        ("SH", formatCount(c.int("SH")), true),
+        ("SF", formatCount(c.int("SF")), true),
+        ("IBB", formatCount(c.int("IBB")), true),
+    ], visible)
+}
+
+/// The columns alone, for the sort menu.
+private func battingStats(visible: Set<String>) -> [String] {
+    shownCells([("WAR", "", false), ("oWAR", "", false), ("dWAR", "", false), ("G", "", false), ("PA", "", false), ("AB", "", false), ("R", "", true), ("H", "", true), ("2B", "", true), ("3B", "", true), ("HR", "", true), ("RBI", "", true), ("SB", "", true), ("CS", "", true), ("BB", "", true), ("SO", "", true), ("AVG", "", true), ("OBP", "", true), ("SLG", "", true), ("OPS", "", true), ("OPS+", "", true), ("wOBA", "", true), ("K%", "", true), ("BB%", "", true), ("TB", "", true), ("GIDP", "", true), ("HBP", "", true), ("SH", "", true), ("SF", "", true), ("IBB", "", true)], visible).map(\.stat)
+}
+
+private func pitchingCells(_ season: PitcherCareerSeason, visible: Set<String>) -> [(stat: String, value: String)] {
+    return shownCells([
+        ("WAR", formatWAR(season.WAR), false),
+        ("W", formatCount(season.W), true),
+        ("L", formatCount(season.L), true),
+        ("W-L%", formatWinPct(w: season.W, l: season.L), true),
+        ("ERA", format2(season.ERA), true),
+        ("G", formatCount(season.G), false),
+        ("GS", formatCount(season.GS), true),
+        ("GF", formatCountOrZero(season.GF), true),
+        ("CG", formatCountOrZero(season.CG), true),
+        ("SHO", formatCountOrZero(season.SHO), true),
+        ("SV", formatCountOrZero(season.SV), true),
+        ("IP", formatIP(season.IP), true),
+        ("H", formatCount(season.H), true),
+        ("R", formatCount(season.R), true),
+        ("ER", formatCount(season.ER), true),
+        ("HR", formatCount(season.HR), true),
+        ("BB", formatCount(season.BB), true),
+        ("IBB", formatCount(season.IBB), true),
+        ("SO", formatCount(season.SO), true),
+        ("HBP", (season.year ?? 0) >= UnknownRule.currentSeason ? formatCount(season.HBP) : formatCountOrZero(season.HBP), true),
+        ("BK", formatCountOrZero(season.BK), true),
+        ("WP", formatCountOrZero(season.WP), true),
+        ("BF", formatCount(season.BFP), true),
+        ("ERA+", formatRoundedInt(season.ERA_plus), true),
+        ("FIP", format2(season.FIP), true),
+        ("WHIP", format2(season.WHIP), true),
+        ("H/9", format1(perNine(season.H, ip: season.IP)), true),
+        ("HR/9", format2(season.HR_per9), true),
+        ("BB/9", format1(season.BB_per9), true),
+        ("SO/9", format1(season.K_per9), true),
+        ("SO/BB", format2(soBBRatio(so: season.SO, bb: season.BB)), true),
+    ], visible)
+}
+
+private func pitchingCells(_ agg: PitchingCareerAgg, _ totals: PitcherCareerTotals?, visible: Set<String>) -> [(stat: String, value: String)] {
+    return shownCells([
+        ("WAR", formatWAR(agg.war), false),
+        ("W", formatCount(agg.w), true),
+        ("L", formatCount(agg.l), true),
+        ("W-L%", formatWinPctValue(agg.winPct), true),
+        ("ERA", format2(agg.era), true),
+        ("G", formatCount(agg.g), false),
+        ("GS", formatCount(agg.gs), true),
+        ("GF", formatCount(agg.gf), true),
+        ("CG", formatCount(agg.cg), true),
+        ("SHO", formatCount(agg.sho), true),
+        ("SV", formatCount(agg.sv), true),
+        ("IP", formatIP(agg.ip), true),
+        ("H", formatCount(agg.h), true),
+        ("R", formatCount(agg.r), true),
+        ("ER", formatCount(agg.er), true),
+        ("HR", formatCount(agg.hr), true),
+        ("BB", formatCount(agg.bb), true),
+        ("IBB", formatCount(agg.ibb), true),
+        ("SO", formatCount(agg.so), true),
+        ("HBP", formatCount(agg.hbp), true),
+        ("BK", formatCount(agg.bk), true),
+        ("WP", formatCount(agg.wp), true),
+        ("BF", formatCount(agg.bf), true),
+        ("ERA+", formatRoundedInt(totals?.ERA_plus), true),
+        ("FIP", format2(totals?.FIP), true),
+        ("WHIP", format2(agg.whip), true),
+        ("H/9", format1(agg.hPer9), true),
+        ("HR/9", format2(agg.hrPer9), true),
+        ("BB/9", format1(agg.careerBB9), true),
+        ("SO/9", format1(agg.kPer9), true),
+        ("SO/BB", format2(agg.soBB), true),
+    ], visible)
+}
+
+private func pitchingCells(_ c: ClubLine, visible: Set<String>) -> [(stat: String, value: String)] {
+    return shownCells([
+        ("WAR", "—", false),
+        ("W", formatCount(c.int("W")), true),
+        ("L", formatCount(c.int("L")), true),
+        ("W-L%", formatWinPctValue(c.winPct), true),
+        ("ERA", format2(c.era), true),
+        ("G", formatCount(c.int("G")), false),
+        ("GS", formatCount(c.int("GS")), true),
+        ("GF", formatCount(c.int("GF")), true),
+        ("CG", formatCount(c.int("CG")), true),
+        ("SHO", formatCount(c.int("SHO")), true),
+        ("SV", formatCount(c.int("SV")), true),
+        ("IP", formatIP(c.double("IP")), true),
+        ("H", formatCount(c.int("H")), true),
+        ("R", formatCount(c.int("R")), true),
+        ("ER", formatCount(c.int("ER")), true),
+        ("HR", formatCount(c.int("HR")), true),
+        ("BB", formatCount(c.int("BB")), true),
+        ("IBB", formatCount(c.int("IBB")), true),
+        ("SO", formatCount(c.int("SO")), true),
+        ("HBP", formatCount(c.int("HBP")), true),
+        ("BK", formatCount(c.int("BK")), true),
+        ("WP", formatCount(c.int("WP")), true),
+        ("BF", formatCount(c.int("BFP")), true),
+        ("ERA+", "—", true),
+        ("FIP", format2(c.fip), true),
+        ("WHIP", format2(c.whip), true),
+        ("H/9", format1(c.hPer9), true),
+        ("HR/9", format2(c.hrPer9), true),
+        ("BB/9", format1(c.bbPer9), true),
+        ("SO/9", format1(c.soPer9), true),
+        ("SO/BB", format2(c.soBB), true),
+    ], visible)
+}
+
+/// The columns alone, for the sort menu.
+private func pitchingStats(visible: Set<String>) -> [String] {
+    shownCells([("WAR", "", false), ("W", "", true), ("L", "", true), ("W-L%", "", true), ("ERA", "", true), ("G", "", false), ("GS", "", true), ("GF", "", true), ("CG", "", true), ("SHO", "", true), ("SV", "", true), ("IP", "", true), ("H", "", true), ("R", "", true), ("ER", "", true), ("HR", "", true), ("BB", "", true), ("IBB", "", true), ("SO", "", true), ("HBP", "", true), ("BK", "", true), ("WP", "", true), ("BF", "", true), ("ERA+", "", true), ("FIP", "", true), ("WHIP", "", true), ("H/9", "", true), ("HR/9", "", true), ("BB/9", "", true), ("SO/9", "", true), ("SO/BB", "", true)], visible).map(\.stat)
 }
 
 // MARK: - Career-table sort
@@ -5023,10 +5420,15 @@ private struct HeaderBioRow: View {
     let label: String
     let value: String
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 8) {
+        // Side by side, "September" broke in two at the accessibility sizes.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
             Text(label).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
             Text(value)
         }
         .font(.caption)
@@ -5514,8 +5916,25 @@ private struct PostseasonTableFrame: View {
     let columns: [(String, CGFloat)]
     let birth: PostseasonBirth
     let onTap: (Int) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if typeSize.isAccessibilitySize { largeText } else { table }
+    }
+
+    private var largeText: some View {
+        func cells(_ v: [String]) -> [(stat: String, value: String)] { zip(columns, v).map { ($0.0, $1) } }
+        return LargeTextStatTable(rows: seasons.enumerated().map { i, s in
+            .init(id: i, name: "\(s.year) · \(displayTeamCode(s.team, season: s.year))",
+                  detail: "Age " + formatAge(seasonYear: s.year, birthYear: birth.year, birthMonth: birth.month, birthDay: birth.day),
+                  cells: cells(s.values), onTap: { onTap(i) }, numbersAction: ("Shows its series", { onTap(i) }))
+        } + [.init(id: -1, name: "Career", detail: nil, cells: cells(career))])
+        .padding(14)
+        .frame(maxWidth: .infinity)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var table: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 frozenRow(year: "Year", age: "Age", team: "Team", header: true)
