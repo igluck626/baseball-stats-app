@@ -802,7 +802,12 @@ struct ScoresView: View {
         } label: {
             Image(systemName: systemImage)
                 .font(.subheadline.weight(.semibold))
-                .frame(width: 36, height: 32)
+                // The arrow stops growing at the size that still fits its capsule:
+                // a wider one would take the room the date needs at the largest text.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .padding(.vertical, 6)
+                .frame(width: 36)
+                .frame(minHeight: 32)
                 // Glass capsule to match the Leaders-tab stat picker
                 // — `Color(.secondarySystemFill)` read as a solid
                 // grey patch that fought the page background.
@@ -1704,7 +1709,17 @@ private struct FinalGameCard: View {
         let innings = game.linescore?.innings ?? []
         let totals = game.linescore?.teams
         let inningCount = max(innings.count, game.linescore?.scheduledInnings ?? 9)
-        return ScrollView(.horizontal, showsIndicators: false) {
+        if typeSize.isAccessibilitySize {
+            return AnyView(LargeTextLinescore(
+                innings: inningCount,
+                away: .init(label: game.shortCode(game.teams.away.team),
+                            runs: (1...inningCount).map { i in cell(innings.first(where: { $0.num == i })?.away?.runs) },
+                            totals: [cell(totals?.away?.runs), cell(totals?.away?.hits), cell(totals?.away?.errors)]),
+                home: .init(label: game.shortCode(game.teams.home.team),
+                            runs: (1...inningCount).map { i in cell(innings.first(where: { $0.num == i })?.home?.runs) },
+                            totals: [cell(totals?.home?.runs), cell(totals?.home?.hits), cell(totals?.home?.errors)])))
+        }
+        return AnyView(ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 2) {
                 lineRow(label: "",
                         innings: (1...inningCount).map { String($0) },
@@ -1731,7 +1746,7 @@ private struct FinalGameCard: View {
                         ],
                         isHeader: false)
             }
-        }
+        })
     }
 
     private func lineRow(label: String, innings: [String], totals: [String], isHeader: Bool) -> some View {

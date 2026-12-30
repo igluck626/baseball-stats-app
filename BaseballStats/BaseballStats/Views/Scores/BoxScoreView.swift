@@ -1142,6 +1142,18 @@ struct BoxScoreView: View {
                 LiveBadge()
             }
             SeriesLine(game: vm.game, alignment: .center)
+            // At the accessibility sizes the clubs stack: side by side, "FINAL"
+            // broke in two and the record lines were cut short.
+            if typeSize.isAccessibilitySize {
+                Text(centerStatus)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isLiveNow ? Color.red : Color.secondary)
+                    .multilineTextAlignment(.center)
+                teamHeader(side: vm.game.teams.away, score: vm.displayAwayScore,
+                           bdlTeamId: vm.game.bdlAwayTeamId, isHome: false)
+                teamHeader(side: vm.game.teams.home, score: vm.displayHomeScore,
+                           bdlTeamId: vm.game.bdlHomeTeamId, isHome: true)
+            } else {
             HStack(spacing: 12) {
                 teamHeader(
                     side:      vm.game.teams.away,
@@ -1160,6 +1172,7 @@ struct BoxScoreView: View {
                     bdlTeamId: vm.game.bdlHomeTeamId,
                     isHome:    true,
                 )
+            }
             }
             // "Oct 31, 2026 · American Family Field", one Text so it wraps whole.
             let dayAndPark = [vm.game.doubleheaderText, vm.game.dayText, vm.game.venue?.name].compactMap { $0 }.joined(separator: " · ")
@@ -1310,7 +1323,10 @@ struct BoxScoreView: View {
         let standingText: String? = bdlTeamId
             .flatMap { teamStandings[$0] }
             .map { $0.displayString }
-        return VStack(spacing: 2) {
+        let large = typeSize.isAccessibilitySize
+        let nameAndScore = large ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(spacing: 2))
+        return VStack(alignment: large ? .leading : .center, spacing: 2) {
+            nameAndScore {
             // A 56pt circle used to head this column. The swatch does not
             // simply take its place — a 5pt bar alone in a stack under a
             // .title score reads as a stray tick — so it moves onto the
@@ -1330,22 +1346,24 @@ struct BoxScoreView: View {
                         .font(.subheadline.weight(.bold))
                 }
             }
+            if large { Spacer(minLength: 8) }
             Text(score.map(String.init) ?? "—")
                 .font(.title.weight(.bold))
                 .monospacedDigit()
                 .padding(.bottom, 2)
+            }
             if let recordText {
                 Text(recordText)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .lineLimit(1)
+                    .lineLimit(large ? nil : 1)
             }
             if let standingText {
                 Text(standingText)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(large ? nil : 1)
             }
         }
     }
@@ -1411,6 +1429,16 @@ struct BoxScoreView: View {
         let cols = linescoreColumns(innings: inningCount)
         return VStack(alignment: .leading, spacing: 8) {
             Text("Linescore").font(.headline).accessibilityAddTraits(.isHeader)
+            if typeSize.isAccessibilitySize {
+                LargeTextLinescore(
+                    innings: inningCount,
+                    away: .init(label: vm.game.shortCode(vm.game.teams.away.team),
+                                runs: (1...inningCount).map { i in cellValue(innings.first(where: { $0.num == i })?.away?.runs) },
+                                totals: [cellValue(totals?.away?.runs), cellValue(totals?.away?.hits), cellValue(totals?.away?.errors)]),
+                    home: .init(label: vm.game.shortCode(vm.game.teams.home.team),
+                                runs: (1...inningCount).map { i in cellValue(innings.first(where: { $0.num == i })?.home?.runs) },
+                                totals: [cellValue(totals?.home?.runs), cellValue(totals?.home?.hits), cellValue(totals?.home?.errors)]))
+            } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 4) {
                     linescoreRow(label: "", cells: (1...inningCount).map { String($0) },
@@ -1444,6 +1472,7 @@ struct BoxScoreView: View {
                 .padding(.horizontal, 4)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width - 8 } action: { linescoreInner = $0 }
+            }
             // Live games render the plays expander inside the situation card
             // above this one; final / preview games get it here so it's always
             // reachable. Keyed off `isLiveNow` (an applied snapshot), so a game
@@ -1749,6 +1778,10 @@ struct BoxScoreView: View {
         } else {
         VStack(alignment: .leading, spacing: 4) {
             Text("BATTING").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            if typeSize.isAccessibilitySize {
+                LargeTextStatTable(rows: rows.map { largeBattingRow($0, tint: tint, currentBatterId: currentBatterId) }
+                                         + [largeBattingTotals(rows)])
+            } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
                     battingHeader(cols)
@@ -1761,6 +1794,7 @@ struct BoxScoreView: View {
                     Divider().opacity(0.6)
                     battingTotalsRow(rows: rows, cols: cols)
                 }
+            }
             }
             notableBlock(rows: rows)
         }
@@ -1803,17 +1837,7 @@ struct BoxScoreView: View {
     /// hitter's 4), and team OPS needs OBP/SLG components the
     /// table's compact columns don't surface.
     private func battingTotalsRow(rows: [BoxPlayer], cols: BoxTableColumns) -> some View {
-        var AB = 0, R = 0, H = 0, BB = 0
-        var RBI: Int? = 0, SO: Int? = 0     // nil when a line's wasn't recorded (many 1898-1915 games)
-        for p in rows {
-            guard let b = p.stats?.batting else { continue }
-            AB  += b.atBats      ?? 0
-            R   += b.runs        ?? 0
-            H   += b.hits        ?? 0
-            RBI = UnknownRule.plus(RBI, b.rbi)
-            BB  += b.baseOnBalls ?? 0
-            SO  = UnknownRule.plus(SO, b.strikeOuts)
-        }
+        let (AB, R, H, RBI, BB, SO) = Self.battingTotals(rows)
         return HStack(spacing: 0) {
             Text("Totals")
                 .font(.caption.weight(.semibold))
@@ -1833,6 +1857,80 @@ struct BoxScoreView: View {
                 .frame(width: cols.batting.ops, alignment: .trailing)
         }
         .padding(.vertical, 2)
+    }
+
+    private static func battingTotals(_ rows: [BoxPlayer]) -> (Int, Int, Int, Int?, Int, Int?) {
+        var AB = 0, R = 0, H = 0, BB = 0
+        var RBI: Int? = 0, SO: Int? = 0     // nil when a line's wasn't recorded (many 1898-1915 games)
+        for p in rows {
+            guard let b = p.stats?.batting else { continue }
+            AB  += b.atBats      ?? 0
+            R   += b.runs        ?? 0
+            H   += b.hits        ?? 0
+            RBI = UnknownRule.plus(RBI, b.rbi)
+            BB  += b.baseOnBalls ?? 0
+            SO  = UnknownRule.plus(SO, b.strikeOuts)
+        }
+        return (AB, R, H, RBI, BB, SO)
+    }
+
+    private static func pitchingTotals(_ rows: [BoxPlayer]) -> (String, Int, Int, Int?, Int, Int, Int?) {
+        var ipDec: Double = 0
+        var H = 0, R = 0, BB = 0, SO = 0
+        var ER: Int? = 0     // nil when a line's wasn't recorded (most 1903-1909 games)
+        var pcTotal = 0
+        var pcAny = false
+        for p in rows {
+            guard let pit = p.stats?.pitching else { continue }
+            ipDec += Self.ipStringToDecimal(pit.inningsPitched)
+            H  += pit.hits        ?? 0
+            R  += pit.runs        ?? 0
+            ER = UnknownRule.plus(ER, pit.earnedRuns)
+            BB += pit.baseOnBalls ?? 0
+            SO += pit.strikeOuts  ?? 0
+            if let pc = pit.pitchCount { pcAny = true; pcTotal += pc }
+        }
+        return (decimalIPToBaseball(ipDec), H, R, ER, BB, SO, pcAny ? pcTotal : nil)
+    }
+
+    // MARK: The tables at the accessibility text sizes (`LargeTextStatTable`)
+
+    private func largeBattingRow(_ p: BoxPlayer, tint: Color, currentBatterId: Int?) -> LargeTextStatTable.Row {
+        let b = p.stats?.batting
+        let current = currentBatterId != nil && p.person.id == currentBatterId
+        return .init(id: p.person.id, name: shortName(p.person.fullName), detail: p.position?.abbreviation,
+                     cells: [("AB", cellValue(b?.atBats)), ("R", cellValue(b?.runs)), ("H", cellValue(b?.hits)),
+                             ("RBI", cellValue(b?.rbi)), ("BB", cellValue(b?.baseOnBalls)),
+                             ("SO", cellValue(b?.strikeOuts)),
+                             ("AVG", p.seasonStats?.batting?.avg ?? "—"), ("OPS", p.seasonStats?.batting?.ops ?? "—")],
+                     indented: Self.substitutionDepth(p) > 0, highlight: current ? tint : nil,
+                     onTap: { tapPlayer(id: p.person.id, name: p.person.fullName, isPitcher: false) })
+    }
+
+    private func largeBattingTotals(_ rows: [BoxPlayer]) -> LargeTextStatTable.Row {
+        let (AB, R, H, RBI, BB, SO) = Self.battingTotals(rows)
+        return .init(id: -1, name: "Totals", detail: nil,
+                     cells: [("AB", "\(AB)"), ("R", "\(R)"), ("H", "\(H)"), ("RBI", cellValue(RBI)),
+                             ("BB", "\(BB)"), ("SO", cellValue(SO))])
+    }
+
+    private func largePitchingRow(_ p: BoxPlayer, pitchCount: Bool) -> LargeTextStatTable.Row {
+        let g = p.stats?.pitching
+        return .init(id: p.person.id, name: shortName(p.person.fullName), detail: pitcherDecisionTag(for: p),
+                     cells: [("IP", Self.formatPitcherIP(g?.inningsPitched)), ("H", cellValue(g?.hits)),
+                             ("R", cellValue(g?.runs)), ("ER", cellValue(g?.earnedRuns)),
+                             ("BB", cellValue(g?.baseOnBalls)), ("SO", cellValue(g?.strikeOuts)),
+                             ("ERA", p.seasonStats?.pitching?.era ?? "—")]
+                         + (pitchCount ? [("PC", cellValue(g?.pitchCount))] : []),
+                     onTap: { tapPlayer(id: p.person.id, name: p.person.fullName, isPitcher: true) })
+    }
+
+    private func largePitchingTotals(_ rows: [BoxPlayer], pitchCount: Bool) -> LargeTextStatTable.Row {
+        let (ip, H, R, ER, BB, SO, pitches) = Self.pitchingTotals(rows)
+        return .init(id: -1, name: "Totals", detail: nil,
+                     cells: [("IP", ip), ("H", "\(H)"), ("R", "\(R)"), ("ER", cellValue(ER)),
+                             ("BB", "\(BB)"), ("SO", "\(SO)"), ("ERA", "")]
+                         + (pitchCount ? [("PC", cellValue(pitches))] : []))
     }
 
     /// The batting and pitching name column (shared, so IP sits under AB). 110pt
@@ -2049,7 +2147,7 @@ struct BoxScoreView: View {
         return (Text("\(label): ").font(.caption2.weight(.bold))
                 + Text(pieces.joined(separator: ", ")).font(.caption2))
             .foregroundStyle(.secondary)
-            .lineLimit(2)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -2080,6 +2178,11 @@ struct BoxScoreView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
+            if typeSize.isAccessibilitySize {
+                let pc = cols.pitching.pc > 0
+                LargeTextStatTable(rows: rows.map { largePitchingRow($0, pitchCount: pc) }
+                                         + [largePitchingTotals(rows, pitchCount: pc)])
+            } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
                     pitchingHeader(cols)
@@ -2090,6 +2193,7 @@ struct BoxScoreView: View {
                     Divider().opacity(0.6)
                     pitchingTotalsRow(rows: rows, cols: cols)
                 }
+            }
             }
             }
         }
@@ -2246,27 +2350,13 @@ struct BoxScoreView: View {
     /// "team ERA" weights mop-up relief equally with the starter's
     /// 6 IP, which is misleading more often than it's useful.
     private func pitchingTotalsRow(rows: [BoxPlayer], cols: BoxTableColumns) -> some View {
-        var ipDec: Double = 0
-        var H = 0, R = 0, BB = 0, SO = 0
-        var ER: Int? = 0     // nil when a line's wasn't recorded (most 1903-1909 games)
-        var pcTotal = 0
-        var pcAny = false
-        for p in rows {
-            guard let pit = p.stats?.pitching else { continue }
-            ipDec += Self.ipStringToDecimal(pit.inningsPitched)
-            H  += pit.hits        ?? 0
-            R  += pit.runs        ?? 0
-            ER = UnknownRule.plus(ER, pit.earnedRuns)
-            BB += pit.baseOnBalls ?? 0
-            SO += pit.strikeOuts  ?? 0
-            if let pc = pit.pitchCount { pcAny = true; pcTotal += pc }
-        }
+        let (ip, H, R, ER, BB, SO, pitches) = Self.pitchingTotals(rows)
         return HStack(spacing: 0) {
             Text("Totals")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: cols.name, alignment: .leading)
-            Text(Self.decimalIPToBaseball(ipDec))
+            Text(ip)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
                 .frame(width: cols.pitching.ip, alignment: .trailing)
@@ -2279,7 +2369,7 @@ struct BoxScoreView: View {
             Text("")
                 .frame(width: cols.pitching.era, alignment: .trailing)
             if cols.pitching.pc > 0 {
-                Text(pcAny ? String(pcTotal) : "—")
+                Text(pitches.map(String.init) ?? "—")
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
                     .frame(width: cols.pitching.pc, alignment: .trailing)
