@@ -12,7 +12,7 @@
 //  readable.
 //
 
-import Foundation
+import SwiftUI
 
 // MARK: - Search
 
@@ -124,6 +124,50 @@ extension PlayerSearchResult {
         var copy = self
         copy.is_pitcher = value
         return copy
+    }
+}
+
+// MARK: - Players who share a name
+
+extension PlayerSearchResult {
+    /// Years active. "2010–2024" if both sides known; "Debut 2010" if the
+    /// player is still active and we don't have a final season yet.
+    ///
+    /// ⚠️ The closing year is `latest_season` — the most recent season row
+    /// the backend holds — falling back to `mlb_last_season`. The stored
+    /// column only clears when a man appears on BDL's ACTIVE roster, so this
+    /// row read "2023–2025" for a pitcher with twenty-one appearances in
+    /// 2026, asserting a career that had ended. For a genuinely retired
+    /// player the two agree, so the fallback costs nothing.
+    var careerYears: String? {
+        switch (mlb_debut, latest_season ?? mlb_last_season) {
+        case let (debut?, last?):
+            return debut == last ? "\(debut)" : "\(debut)–\(last)"
+        case let (debut?, nil):
+            return "Debut \(debut)"
+        default:
+            return nil
+        }
+    }
+
+    /// The names in a list that belong to more than one of its players — Ken
+    /// Griffey, father and son. Our names carry no Jr. or Sr., so those rows
+    /// print the years beside the name. Accents and case don't tell two apart.
+    static func sharedNames(in players: [PlayerSearchResult]) -> Set<String> {
+        Set(Dictionary(grouping: players, by: \.foldedName)
+            .filter { Set($0.value.map(\.player_id)).count > 1 }.keys)
+    }
+
+    func sharesName(in shared: Set<String>) -> Bool { shared.contains(foldedName) }
+
+    private var foldedName: String {
+        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
+    }
+
+    /// "Ken Griffey (1989–2010)", the years lighter; one `Text`, so it scales as one.
+    func nameText(withYears: Bool) -> Text {
+        guard withYears, let careerYears else { return Text(name) }
+        return Text("\(Text(name)) \(Text("(\(careerYears))").fontWeight(.regular).foregroundStyle(.secondary))")
     }
 }
 

@@ -171,9 +171,8 @@ struct TeamScheduleTests {
         for (codes, shown) in [(["SFN", "SFG", "SF"], "SF"), (["SDN", "SDP", "SD"], "SD"), (["TBA", "TBR", "TB"], "TB"),
                                (["KCA", "KCR", "KC"], "KC"), (["WAS", "WSN", "WSH"], "WSH"), (["CHA", "CWS", "CHW"], "CHW")] {
             for code in codes { #expect(teamAbbreviation(for: code) == shown, "\(code)") }
-            #expect(TeamHistorySheet.displayCode(codes[0]) == shown)
         }
-        #expect(currentClubCode("OAK", season: 2026) == "ATH" && currentClubCode("OAK", season: 2024) == "OAK")
+        #expect(teamAbbreviation(for: "OAK", season: 2026) == "ATH" && teamAbbreviation(for: "OAK", season: 2024) == "OAK")
     }
 
     @Test func theSeasonResultReadsAsALine() {

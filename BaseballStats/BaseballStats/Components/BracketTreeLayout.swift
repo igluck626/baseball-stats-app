@@ -199,6 +199,9 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
     /// size and scroll (see `fitScale`), with a button at each edge that has
     /// more beyond it. Off for Playoff History, which keeps its chevron.
     var fitsWidth = false
+    /// Open on the World Series end when the bracket is wider than the window:
+    /// for a finished postseason, where the champion is the news.
+    var opensAtEnd = false
     @ViewBuilder let box: (BracketTreeLayout<Cell>.Placed) -> Box
     @Environment(\.colorScheme) private var colorScheme
 
@@ -320,6 +323,7 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
                    alignment: fitsWidth ? .center : .top)
         }
         .scrollPosition($position)
+        .defaultScrollAnchor(opensAtEnd ? .trailing : .topLeading, for: .initialOffset)
         .onScrollGeometryChange(for: HorizontalScroll.self) { geo in
             HorizontalScroll(container: geo.containerSize.width,
                              content: geo.contentSize.width,

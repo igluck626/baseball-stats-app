@@ -172,6 +172,10 @@ struct PlayerProfileScreen: View {
     /// whichever side (batting/pitching) is being viewed.
     @State private var showingPlayerCompare: Bool = false
 
+    /// "Added to My Players" for a moment after the star is tapped.
+    @State private var favoriteNote: String?
+    @ObservedObject private var favorites = FavoritePlayersStore.shared
+
     /// The header's name is above the top edge, so the bar shows it.
     @State private var nameScrolledAway = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -256,6 +260,10 @@ struct PlayerProfileScreen: View {
                                 if showsRoleSelector {
                                     roleSelector
                                 }
+                                // A finished career leads with its totals; an active
+                                // player's are at the foot of Overview, which a
+                                // retired one doesn't have.
+                                if viewModel.isRetired { retiredCareerCard }
                                 tabSelector
                                 tabContent
                             } else {
@@ -340,6 +348,7 @@ struct PlayerProfileScreen: View {
                                 .accessibilityHidden(!nameScrolledAway)
                         }
                     }
+                    ToolbarItem(placement: .topBarTrailing) { favoriteButton }
                 }
                 .onGeometryChange(for: Bool.self) {
                     abs($0.safeAreaInsets.leading - $0.safeAreaInsets.trailing) > 1
@@ -373,6 +382,20 @@ struct PlayerProfileScreen: View {
                     // mid-transition layout glitches we're fixing.
                     proxy.scrollTo("top", anchor: .top)
                 }
+            }
+
+            if let favoriteNote {
+                Text(favoriteNote)
+                    .font(.subheadline.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(.regular, in: Capsule())
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .zIndex(3)
             }
 
             // Dim layer + filter panel. Both are conditionally rendered
@@ -448,6 +471,36 @@ struct PlayerProfileScreen: View {
                 startingPlayer: player,
                 startingType: showingBatting ? .batter : .pitcher
             )
+        }
+    }
+
+    /// A star: adds the player to Home's My Players, or takes them off it.
+    private var favoriteButton: some View {
+        let added = favorites.playerIds.contains(player.player_id)
+        return Button {
+            if added {
+                favorites.remove(player.player_id)
+                showFavoriteNote("Removed from My Players")
+            } else if favorites.playerIds.count >= FavoritePlayersStore.maxCount {
+                showFavoriteNote("My Players is full (\(FavoritePlayersStore.maxCount)). Remove one on Home first.")
+            } else {
+                favorites.add(player.player_id)
+                showFavoriteNote("Added to My Players on Home")
+            }
+        } label: {
+            Image(systemName: added ? "star.fill" : "star")
+                .font(.body.weight(.semibold))
+        }
+        .accessibilityLabel(added ? "Remove from My Players" : "Add to My Players")
+        .accessibilityIdentifier("favoritePlayerButton")
+    }
+
+    private func showFavoriteNote(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) { favoriteNote = text }
+        AccessibilityNotification.Announcement(text).post()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if favoriteNote == text { withAnimation(.easeOut(duration: 0.3)) { favoriteNote = nil } }
         }
     }
 
@@ -555,7 +608,17 @@ struct PlayerProfileScreen: View {
                     if let teamId = currentTeamBDLId, let context = boxScoreContext {
                         Button {
                             TeamLink.open(teamId, path: context.path, rootTeamId: context.rootTeamId)
-                        } label: { line }
+                        } label: {
+                            // The arrow every row that opens something carries.
+                            HStack(spacing: 4) {
+                                line
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens the team page")
                     } else {
@@ -1084,7 +1147,7 @@ struct PlayerProfileScreen: View {
             )
             currentSeasonGridCard(
                 title: "\(String(stats.season)) Season",
-                subtitle: currentSeasonTeamName,
+                subtitle: nil,
                 liveBadge: viewModel.hasLiveGame && viewModel.recentBatting != nil,
                 items: [
                     .init(label: "WAR", value: formatWAR(effective.WAR), rank: rankableSlot("WAR", ranks)),
@@ -1140,7 +1203,7 @@ struct PlayerProfileScreen: View {
             )
             currentSeasonGridCard(
                 title: "\(String(stats.season)) Season",
-                subtitle: currentSeasonTeamName,
+                subtitle: nil,
                 liveBadge: viewModel.hasLiveGame && viewModel.recentPitching != nil,
                 items: [
                     .init(label: "WAR",  value: formatWAR(effective.WAR),                              rank: rankableSlot("WAR",  ranks)),
@@ -1165,15 +1228,25 @@ struct PlayerProfileScreen: View {
         }
     }
 
-    /// Full team name for the season-card subtitle, resolved from the
-    /// player's normalized `teamCode`. Prefer this over `stats.standard
-    /// ?.team` because the latter can be a raw Lahman code or a
-    /// city-only display string depending on which loader wrote the row.
-    private var currentSeasonTeamName: String? {
-        nonEmpty(player.teamCode).flatMap(teamFullName(for:))
-    }
-
     // MARK: - Career cards (3×3 grids with derived rates)
+
+    /// The Career card above a retired player's tabs. While it loads it is the
+    /// same card with dashes, not the taller spinner card, so the tabs under it
+    /// don't move when the numbers land.
+    @ViewBuilder
+    private var retiredCareerCard: some View {
+        if showingBatting ? (viewModel.isLoadingCareerBatting && viewModel.careerBatting == nil)
+                          : (viewModel.isLoadingCareerPitching && viewModel.careerPitching == nil) {
+            let labels = showingBatting
+                ? ["WAR", "AVG", "OBP", "SLG", "OPS", "HR", "RBI", "SB", "G", "PA"]
+                : ["WAR", "W-L", "ERA", "WHIP", "K/9", "G", "GS", "IP", "SO", "BB"]
+            statsGridCard(title: "Career", subtitle: nil, items: labels.map { ($0, "—") })
+        } else if showingBatting {
+            battingCareerCard
+        } else {
+            pitchingCareerCard
+        }
+    }
 
     @ViewBuilder
     private var battingCareerCard: some View {
@@ -1318,9 +1391,11 @@ struct PlayerProfileScreen: View {
     ) -> some View {
         VStack(spacing: 10) {
             gridHeader(title: title, subtitle: subtitle, liveBadge: liveBadge, showsWARInfo: showsWARInfo)
+            // A card whose stats are never ranked (the postseason ones) keeps no line for ranks.
+            let ranked = items.contains { $0.rank != .unrankable }
             VStack(spacing: 8) {
-                statsRankedRow(Array(items.prefix(5)))
-                statsRankedRow(Array(items.dropFirst(5).prefix(5)))
+                statsRankedRow(Array(items.prefix(5)), ranked: ranked)
+                statsRankedRow(Array(items.dropFirst(5).prefix(5)), ranked: ranked)
             }
         }
         .modifier(GridCardChrome())
@@ -1359,10 +1434,10 @@ struct PlayerProfileScreen: View {
         }
     }
 
-    private func statsRankedRow(_ items: [StatItem]) -> some View {
+    private func statsRankedRow(_ items: [StatItem], ranked: Bool) -> some View {
         HStack(spacing: 0) {
             ForEach(items.indices, id: \.self) { i in
-                StatBlock(label: items[i].label, value: items[i].value, rank: items[i].rank)
+                StatBlock(label: items[i].label, value: items[i].value, rank: ranked ? items[i].rank : nil)
             }
         }
     }
@@ -1600,6 +1675,10 @@ struct PlayerProfileScreen: View {
         }
     }
 
+    /// How far under the page's top edge the career table's headings stop: clear
+    /// of the player's name where that floats over the page.
+    private var headingsTop: CGFloat { nameFloats ? 52 : 0 }
+
     private func battingCareerTable(seasons: [CareerSeason], totals: CareerTotals?) -> some View {
         let sorted = sortBatting(seasons, by: battingSort)
         let agg = BattingCareerAgg.compute(seasons: seasons)
@@ -1616,6 +1695,7 @@ struct PlayerProfileScreen: View {
             // shadow on the right edge separates it from the scroller.
             VStack(spacing: 0) {
                 BattingCareerFrozenHeader(sort: $ui.battingSort, teamWidth: teamWidth)
+                    .modifier(PinnedColumnHeadings(top: headingsTop))
                 Divider()
                 ForEach(Array(sorted.enumerated()), id: \.offset) { index, season in
                     let isSelected = season.year.map(selectedSeasons.contains) ?? false
@@ -1638,7 +1718,7 @@ struct PlayerProfileScreen: View {
                     if let y = season.year, isTradedExpanded("batting", y), let t = traded[y] {
                         ForEach(Array(t.teams.enumerated()), id: \.offset) { _, club in
                             Divider().opacity(0.2)
-                            CareerFrozenClubRow(team: club.team, teamWidth: teamWidth)
+                            CareerFrozenClubRow(team: club.team, year: y, teamWidth: teamWidth)
                         }
                     }
                     if index != sorted.indices.last {
@@ -1656,6 +1736,7 @@ struct PlayerProfileScreen: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(spacing: 0) {
                     BattingCareerScrollableHeader(visible: visibleBattingColumns, sort: $ui.battingSort)
+                        .modifier(PinnedColumnHeadings(top: headingsTop))
                     Divider()
                     ForEach(Array(sorted.enumerated()), id: \.offset) { index, season in
                         let isSelected = season.year.map(selectedSeasons.contains) ?? false
@@ -1709,6 +1790,7 @@ struct PlayerProfileScreen: View {
             // scroll horizontally to the right.
             VStack(spacing: 0) {
                 PitchingCareerFrozenHeader(sort: $ui.pitchingSort, teamWidth: teamWidth)
+                    .modifier(PinnedColumnHeadings(top: headingsTop))
                 Divider()
                 ForEach(Array(sorted.enumerated()), id: \.offset) { index, season in
                     let isSelected = season.year.map(selectedSeasons.contains) ?? false
@@ -1731,7 +1813,7 @@ struct PlayerProfileScreen: View {
                     if let y = season.year, isTradedExpanded("pitching", y), let t = traded[y] {
                         ForEach(Array(t.teams.enumerated()), id: \.offset) { _, club in
                             Divider().opacity(0.2)
-                            CareerFrozenClubRow(team: club.team, teamWidth: teamWidth)
+                            CareerFrozenClubRow(team: club.team, year: y, teamWidth: teamWidth)
                         }
                     }
                     if index != sorted.indices.last {
@@ -1749,6 +1831,7 @@ struct PlayerProfileScreen: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(spacing: 0) {
                     PitchingCareerScrollableHeader(visible: visiblePitchingColumns, sort: $ui.pitchingSort)
+                        .modifier(PinnedColumnHeadings(top: headingsTop))
                     Divider()
                     ForEach(Array(sorted.enumerated()), id: \.offset) { index, season in
                         let isSelected = season.year.map(selectedSeasons.contains) ?? false
@@ -1830,6 +1913,7 @@ struct PlayerProfileScreen: View {
         GameLogsView(
             player: player,
             isPitcher: !showingBatting,
+            officialPitching: showingBatting ? [] : viewModel.careerPitching?.seasons ?? [],
             onTapGame: boxScoreContext == nil ? nil : { openBoxScore(for: $0) },
             pendingGameId: pendingGameLogId,
             year: $ui.gameLogYear,
@@ -1856,6 +1940,35 @@ struct PlayerProfileScreen: View {
     private func jumpToGameLogs(year: Int) {
         gameLogYear = year
         selectedTab = .gameLogs
+    }
+}
+
+/// Keeps a career table's column headings at the top of the page while its rows
+/// scroll under them. Drawn from the row's own position, which moves nothing in
+/// the layout and isn't a scroll-position modifier (those shift the glass
+/// cards' edges). The table's own clip takes the headings away with its last row.
+private struct PinnedColumnHeadings: ViewModifier {
+    let top: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                // Only while pinned: at rest the headings sit on the card itself.
+                VStack(spacing: 0) {
+                    Color(.secondarySystemGroupedBackground)
+                    Divider()
+                }
+                // Up behind the floating name too, or rows show in the strip above the headings.
+                .padding(.top, -top)
+                .visualEffect { [top] view, proxy in
+                    // This frame already carries the shift below, so pinned reads as `top`, never less.
+                    view.opacity(proxy.frame(in: .scrollView(axis: .vertical)).minY < top + 1 ? 1 : 0)
+                }
+            }
+            .visualEffect { [top] view, proxy in
+                view.offset(y: max(0, top - proxy.frame(in: .scrollView(axis: .vertical)).minY))
+            }
+            .zIndex(1)
     }
 }
 
@@ -2108,24 +2221,10 @@ private enum BattingCareerColumn {
     static let ibb:     CGFloat = 32
 }
 
-// Lahman / nightly-update → modern display code. Three input shapes
-// land in the team column depending on which loader wrote the row:
-//   • Lahman team_id   ("LAN", "NYA", "SLN")             — historical
-//   • Baseball-Reference Tm ("NYY", "STL")                — most current
-//   • Full team name ("Los Angeles Angels")               — fallback path
-// Anything not in the dict falls through to the raw value, so
-// already-modern codes ("BOS", "NYY") pass through unchanged.
-private let lahmanToDisplay: [String: String] = [
-    // Lahman team_id codes
-    "LAN": "LAD", "NYA": "NYY", "NYN": "NYM", "SLN": "STL",
-    "CHN": "CHC", "CHA": "CHW", "CWS": "CHW", "KCA": "KC",  "SDN": "SD",
-    "SFN": "SF",  "TBA": "TB",  "MIA": "MIA", "FLO": "FLA",
-    "MON": "MON", "WAS": "WSH", "ANA": "LAA", "CAL": "CAL",
-    "ML4": "MIL", "MIL": "MIL", "HOU": "HOU", "ATL": "ATL",
-    "CIN": "CIN", "PIT": "PIT", "PHI": "PHI", "MIN": "MIN",
-    "CLE": "CLE", "DET": "DET", "BAL": "BAL", "BOS": "BOS",
-    "SEA": "SEA", "OAK": "OAK", "TEX": "TEX", "TOR": "TOR",
-    "COL": "COL", "ARI": "ARI", "ATH": "ATH",
+// Full team name or city → display code, for the career table's team column.
+// Lahman and Baseball-Reference codes ("LAN", "CL4") are not here: they go
+// through the app's one code list, `teamAbbreviation(for:season:)`.
+private let teamNameToDisplay: [String: String] = [
     // Full team names — happen for current-year rows when the nightly
     // update lands them via the bref override path with the long name
     // instead of the abbreviation.
@@ -2196,8 +2295,7 @@ private let lahmanToDisplay: [String: String] = [
 ///
 /// Order of resolution:
 ///   1. Empty/nil → "—"
-///   2. Already short (≤3 chars) → dict lookup, then raw passthrough
-///      (lets unknown historical codes like "BSN" still display).
+///   2. Already short (≤3 chars) → `teamAbbreviation(for:season:)`.
 ///   3. Exact match against the full-name dict → mapped code.
 ///   4. League-aware disambiguation for ambiguous two-team cities
 ///      ("Los Angeles", "New York", "Chicago") — picks LAA vs LAD
@@ -2206,14 +2304,14 @@ private let lahmanToDisplay: [String: String] = [
 ///      Catches the ambiguous-city case when no league info is
 ///      available; first iteration wins (dict-order dependent).
 ///   6. Last resort: first 3 chars uppercased.
-private func displayTeamCode(_ raw: String?, league: String? = nil) -> String {
+private func displayTeamCode(_ raw: String?, season: Int?, league: String? = nil) -> String {
     guard let raw = raw, !raw.isEmpty else { return "—" }
 
     if raw.count <= 3 {
-        return lahmanToDisplay[raw] ?? raw
+        return teamAbbreviation(for: raw, season: season)
     }
 
-    if let code = lahmanToDisplay[raw] { return code }
+    if let code = teamNameToDisplay[raw] { return code }
 
     // Two-team cities — disambiguate via the league field before
     // falling through to the (non-deterministic) substring match.
@@ -2227,7 +2325,7 @@ private func displayTeamCode(_ raw: String?, league: String? = nil) -> String {
     default: break
     }
 
-    for (key, value) in lahmanToDisplay {
+    for (key, value) in teamNameToDisplay {
         if raw.contains(key) || key.contains(raw) {
             return value
         }
@@ -2668,7 +2766,7 @@ private struct BattingCareerFrozenSeasonRow: View {
                     .frame(width: teamWidth, alignment: .leading)
                     .padding(.horizontal, 2)
             } else {
-                Text(displayTeamCode(season.team, league: season.league))
+                Text(displayTeamCode(season.team, season: season.year, league: season.league))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(width: teamWidth, alignment: .leading)
@@ -3016,7 +3114,7 @@ private struct PitchingCareerFrozenSeasonRow: View {
                     .frame(width: teamWidth, alignment: .leading)
                     .padding(.horizontal, 2)
             } else {
-                Text(displayTeamCode(season.team, league: season.league))
+                Text(displayTeamCode(season.team, season: season.year, league: season.league))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(width: teamWidth, alignment: .leading)
@@ -3342,13 +3440,14 @@ private struct TradedDisclosure: View {
 /// indented in secondary type.
 private struct CareerFrozenClubRow: View {
     let team: String
+    let year: Int
     let teamWidth: CGFloat
     var body: some View {
         HStack(spacing: 0) {
             Color.clear.frame(width: BattingCareerColumn.year).padding(.horizontal, 2)
             Color.clear.frame(width: BattingCareerColumn.age).padding(.horizontal, 2)
             Color.clear.frame(width: BattingCareerColumn.ageTeamGap)
-            Text(displayTeamCode(team))
+            Text(displayTeamCode(team, season: year))
                 .lineLimit(1)
                 .padding(.leading, TradedLayout.clubIndent)
                 .frame(width: teamWidth, alignment: .leading)
@@ -4518,35 +4617,9 @@ private func formatWAR(_ value: Double?) -> String {
     return String(format: "%.1f", value)
 }
 
-/// Innings pitched in baseball notation. Backend stores IP as a true
-/// decimal (e.g. 1576.667 = 1576⅔ innings); we round the fractional
-/// third to .0/.1/.2 and stitch on thousands separators for the
-/// integer part. Examples:
-///   1576.667 → "1,576.2"
-///   37.333   → "37.1"
-///   323.0    → "323.0"
-///
-/// Threshold logic — each frac maps to the *nearest* of {0, ⅓, ⅔}:
-///   frac < 0.17  → .0   (closer to 0/3 than 1/3)
-///   frac < 0.5   → .1   (closer to 1/3 than 2/3)
-///   else         → .2   (closer to 2/3 than the next whole inning)
-private func formatIP(_ value: Double?) -> String {
-    guard let value else { return "—" }
-    let whole = Int(value)
-    let frac = value - Double(whole)
-
-    let suffix: String
-    if frac < 0.17 {
-        suffix = ".0"
-    } else if frac < 0.5 {
-        suffix = ".1"
-    } else {
-        suffix = ".2"
-    }
-
-    let wholeStr = countFormatter.string(from: NSNumber(value: whole)) ?? String(whole)
-    return wholeStr + suffix
-}
+/// Innings in baseball notation, by the app's one rule. (This page's own copy
+/// printed Nolan Ryan's summed 5,385.9999 innings as "5,385.2".)
+private func formatIP(_ value: Double?) -> String { StatNumber.innings(value) }
 
 /// "12-8" — formats wins–losses as a single combined cell. Treats nil
 /// as 0 on either side so a reliever with 0-1 (where the backend may
@@ -5443,7 +5516,7 @@ private struct PostseasonTableFrame: View {
                     frozenRow(year: String(s.year),
                               age: formatAge(seasonYear: s.year, birthYear: birth.year,
                                              birthMonth: birth.month, birthDay: birth.day),
-                              team: displayTeamCode(s.team), header: false)
+                              team: displayTeamCode(s.team, season: s.year), header: false)
                         .contentShape(Rectangle())
                         .onTapGesture { onTap(i) }
                     if i != seasons.count - 1 { Divider().opacity(0.4) }

@@ -127,7 +127,8 @@ struct SearchView: View {
 
     /// Clubs first when the search names one, then the players.
     private func resultsList(teams: [MLBTeamCatalog.Entry]) -> some View {
-        List {
+        let shared = PlayerSearchResult.sharedNames(in: viewModel.results)
+        return List {
             if !teams.isEmpty {
                 Section("Teams") {
                     ForEach(teams) { team in
@@ -138,7 +139,7 @@ struct SearchView: View {
             if !viewModel.results.isEmpty {
                 Section {
                     ForEach(viewModel.results) { player in
-                        resultLink(player) { PlayerSearchResultRow(player: player) }
+                        resultLink(player) { PlayerSearchResultRow(player: player, sharesName: player.sharesName(in: shared)) }
                     }
                 } header: {
                     if !teams.isEmpty { Text("Players") }

@@ -149,6 +149,18 @@ extension Color {
     }
 }
 
+extension Color {
+    /// Large bold letters on a solid fill of this colour: white wherever that
+    /// reaches 3:1, black on the pale ones (the Rays' light blue, Arizona's sand).
+    var letterColor: Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        return luminance > 0.30 ? .black : .white       // white is 3:1 at 0.30
+    }
+}
+
 // MARK: - Dark-mode team-color brightening
 //
 // Team brand colors are tuned for white backgrounds; many (A's forest

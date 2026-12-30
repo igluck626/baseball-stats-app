@@ -16,9 +16,15 @@ struct TeamPickerView: View {
     /// sheet (or, if the view is a root, swaps to the hero view).
     var onPick: (Int) -> Void = { _ in }
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 12),
-    ]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// One team per row at the accessibility text sizes: a third of a phone's
+    /// width broke the names mid-word ("Ari-zona…").
+    private var columns: [GridItem] {
+        typeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 12)]
+    }
 
     var body: some View {
         ScrollView {
@@ -64,19 +70,33 @@ struct TeamPickerView: View {
     }
 }
 
-/// Individual tile in the picker grid — logo on top, full name
-/// below, glass card border to match the rest of the app.
+/// One club in the grid: its abbreviation on a disc of its colour, its name
+/// below, on the solid, faintly tinted card Home's tiles use. Two lines are kept
+/// for every name, so a row's tiles are one height.
 private struct TeamPickerTile: View {
     let entry: MLBTeamCatalog.Entry
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let isDark = colorScheme == .dark
+        let tint = TeamColors.color(for: entry.lahmanCode) ?? .accentColor
         VStack(spacing: 8) {
-            TeamLogoView(team: entry.teamInfo, size: 52)
+            Circle()
+                .fill(tint)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                .frame(width: 52, height: 52)
+                .overlay {
+                    Text(entry.abbreviation)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(tint.letterColor)
+                }
                 .padding(.top, 4)
+                .accessibilityHidden(true)      // the name below says it
             Text(entry.fullName)
                 .font(.caption.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2, reservesSpace: !typeSize.isAccessibilitySize)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
         }
@@ -84,10 +104,13 @@ private struct TeamPickerTile: View {
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, minHeight: 108)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThinMaterial)
+            teamWashBackground(tint: tint, cornerRadius: 14, isDark: isDark)
+                .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
         )
-        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(tint.opacity(0.25), lineWidth: 1)
+        )
         .foregroundStyle(.primary)
     }
 }

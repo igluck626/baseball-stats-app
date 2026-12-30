@@ -139,6 +139,8 @@ struct GameLogsView: View {
     let playerId: Int
     let isPitcher: Bool
     let player: PlayerSearchResult
+    /// A pitcher's season rows — the official totals the career table prints.
+    var officialPitching: [PitcherCareerSeason] = []
     /// Non-nil when the host stack can open a box score — threaded to the
     /// frozen rows, which become tappable only then.
     var onTapGame: ((GameLog) -> Void)? = nil
@@ -174,6 +176,7 @@ struct GameLogsView: View {
     }
 
     init(player: PlayerSearchResult, isPitcher: Bool,
+         officialPitching: [PitcherCareerSeason] = [],
          onTapGame: ((GameLog) -> Void)? = nil,
          pendingGameId: String? = nil,
          year: Binding<Int>,
@@ -184,6 +187,7 @@ struct GameLogsView: View {
         self.playerId = player.player_id
         self.isPitcher = isPitcher
         self.player = player
+        self.officialPitching = officialPitching
         self.onTapGame = onTapGame
         self.pendingGameId = pendingGameId
         self._year = year
@@ -214,6 +218,13 @@ struct GameLogsView: View {
                 }
             } else {
                 splitsTable
+                if seasonEarnedRuns != nil {
+                    Text("Season ER and ERA are the official totals. Game records from this era can differ.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                }
                 seasonPicker
                 gamesTable
                 // Retrosheet's notice under a season built from its data.
@@ -465,9 +476,19 @@ struct GameLogsView: View {
     private func snapshot(for row: SplitRow) -> WindowSnapshot {
         switch row {
         case .last(let n): return .from(apiWindow(forLastN: n))
-        case .season:      return .from(vm.gameLogResponse?.splits?.season)
+        case .season:
+            var s = WindowSnapshot.from(vm.gameLogResponse?.splits?.season)
+            if let official = seasonEarnedRuns { s.er = official.er; s.era = official.era }
+            return s
         case .custom:      return customSnapshot(n: Int(customInput) ?? 0)
         }
+    }
+
+    /// The official earned runs and ERA for the season on screen, when the
+    /// games don't add up to them (nil when they do).
+    private var seasonEarnedRuns: OfficialEarnedRuns? {
+        guard isPitcher, let season = vm.gameLogResponse?.splits?.season, (season.G ?? 0) > 0 else { return nil }
+        return .differing(from: season.ER, year: vm.selectedSeason, in: officialPitching)
     }
 
     /// API ships exactly four rolling windows; map N → which one. Anything
@@ -970,6 +991,24 @@ struct WindowSnapshot {
             ip: ip, er: er, hbp: hbp,
             era: era, whip: whip, kPer9: kPer9
         )
+    }
+}
+
+/// A finished season's official earned runs, where his games add up to another
+/// number or don't record one. Scorers' box scores and the league's totals often
+/// disagree before 1950 (Cy Young's 1911: 3.78 official, 4.37 from the games),
+/// and most 1903-1909 games have no earned runs at all. The career table prints
+/// the official figure, so the Season line does too. The current season is left
+/// alone: its row is a night behind the games.
+struct OfficialEarnedRuns: Equatable {
+    let er: Int
+    let era: Double
+
+    static func differing(from gamesER: Int?, year: Int, currentYear: Int = CurrentSeason.year,
+                          in seasons: [PitcherCareerSeason]) -> OfficialEarnedRuns? {
+        guard year < currentYear, let row = seasons.first(where: { $0.year == year }),
+              let er = row.ER, let era = row.ERA, er != gamesER else { return nil }
+        return OfficialEarnedRuns(er: er, era: era)
     }
 }
 
@@ -1760,8 +1799,9 @@ extension PostseasonGameRows {
         let record: PostseasonRoundSeries?
         let rows: [Row]
         let totals: WindowSnapshot
+        let season: Int?
 
-        var opponentCode: String { opponentName.flatMap { mlbTeamShortCode[$0] } ?? opponent ?? "—" }
+        var opponentCode: String { opponentShortCode(opponentName.flatMap { mlbTeamShortCode[$0] } ?? opponent, season: season) }
         /// "ALDS vs NYY", "WS vs BOS" — the short round name, so it fits the
         /// frozen pane ("World Series vs BOS" does not).
         var title: String { "\(shortName) vs \(opponentCode)" }
@@ -1803,7 +1843,8 @@ extension PostseasonGameRows {
             let first = rs[0][keyPath: line]
             return Series(round: first.round, roundName: first.roundName, opponent: first.opponent,
                           opponentName: first.opponentName, record: records[key], rows: rs,
-                          totals: totals(rs.map { $0[keyPath: line].asGameLog }))
+                          totals: totals(rs.map { $0[keyPath: line].asGameLog }),
+                          season: first.date.flatMap { Int($0.prefix(4)) })
         }
     }
 }
@@ -1850,7 +1891,7 @@ private func postseasonOpponentLabel(_ line: PostseasonGameLine) -> some View {
         } else if line.homeAway == "A" {
             Text("@").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
         }
-        Text(line.opponentName.flatMap { mlbTeamShortCode[$0] } ?? line.opponent ?? "—")
+        Text(opponentShortCode(line.opponentName.flatMap { mlbTeamShortCode[$0] } ?? line.opponent, season: line.date.flatMap { Int($0.prefix(4)) }))
             .lineLimit(1)
     }
 }
@@ -2085,7 +2126,7 @@ private func opponentLabel(_ game: GameLog) -> some View {
         } else if game.home_away == "A" {
             Text("@").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
         }
-        Text(currentClubCode(opponentShortCode(game.opponent), season: game.game_date.flatMap { Int($0.prefix(4)) }))
+        Text(opponentShortCode(game.opponent, season: game.game_date.flatMap { Int($0.prefix(4)) }))
             .lineLimit(1)
     }
 }
@@ -2095,13 +2136,14 @@ private func opponentLabel(_ game: GameLog) -> some View {
 /// The MLB Stats API picks `abbreviation` first when available, so most
 /// games already arrive short — but some fall back to `name` ("New York
 /// Mets") and would otherwise truncate. Three-step resolution:
-///   1. Already short (≤3 chars, uppercase) → pass through.
+///   1. A code (≤3 chars, uppercase) → the app's one code list. Every season
+///      through 2025 is filed under database codes ("CHA", "SLN").
 ///   2. Full team name in `mlbTeamShortCode` → use mapped code.
 ///   3. Unknown → first 3 chars of the first word, uppercased.
-private func opponentShortCode(_ opponent: String?) -> String {
+private func opponentShortCode(_ opponent: String?, season: Int?) -> String {
     guard let raw = opponent, !raw.isEmpty else { return "—" }
     if raw.count <= 3 && raw.uppercased() == raw {
-        return raw
+        return teamAbbreviation(for: raw, season: season)
     }
     if let mapped = mlbTeamShortCode[raw] {
         return mapped
@@ -2213,33 +2255,5 @@ private func format3(_ value: Double?) -> String {
     return s
 }
 
-/// Innings pitched in baseball notation — same logic as
-/// PlayerProfileView's formatIP so per-game / monthly / season IP
-/// renders consistently across the app. Decimal input (e.g. 1.667)
-/// maps to ".0" / ".1" / ".2" by nearest third. Per-game / monthly
-/// values here stay well below 1000 so the thousands-separator
-/// branch is effectively a no-op, but using the same formatter
-/// keeps formatting identical to the season cards.
-private func formatIP(_ value: Double?) -> String {
-    guard let value else { return "—" }
-    let whole = Int(value)
-    let frac = value - Double(whole)
-
-    let suffix: String
-    if frac < 0.17 {
-        suffix = ".0"
-    } else if frac < 0.5 {
-        suffix = ".1"
-    } else {
-        suffix = ".2"
-    }
-
-    let wholeStr = ipWholeFormatter.string(from: NSNumber(value: whole)) ?? String(whole)
-    return wholeStr + suffix
-}
-
-private let ipWholeFormatter: NumberFormatter = {
-    let f = NumberFormatter()
-    f.numberStyle = .decimal
-    return f
-}()
+/// Innings in baseball notation, by the app's one rule.
+private func formatIP(_ value: Double?) -> String { StatNumber.innings(value) }

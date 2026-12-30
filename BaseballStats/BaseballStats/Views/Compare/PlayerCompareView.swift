@@ -1019,6 +1019,9 @@ struct PlayerCompareView: View {
 
     private func playerHeader(_ player: ComparePlayer) -> some View {
         let tint = TeamColors.color(for: player.teamCode) ?? .accentColor
+        // Ken Griffey beside Ken Griffey: the years join the club.
+        let shares = player.result.sharesName(in: PlayerSearchResult.sharedNames(in: vm.players.map(\.result)))
+        let line = [teamLabel(player.teamCode), shares ? player.result.careerYears : nil].compactMap { $0 }.joined(separator: " · ")
         return ZStack(alignment: .topTrailing) {
             NavigationLink(value: player.result) {
                 // No team mark. This header already states the club's colour
@@ -1032,8 +1035,10 @@ struct PlayerCompareView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(.primary)
-                    Text(teamLabel(player.teamCode))
+                    Text(line)
                         .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -1201,12 +1206,13 @@ private struct ComparePlayerSearchSheet: View {
                 } else if vm.results.isEmpty {
                     ContentUnavailableView.search(text: trimmed)
                 } else {
+                    let shared = PlayerSearchResult.sharedNames(in: vm.results)
                     List(vm.results) { player in
                         Button {
                             onSelect(player)
                             dismiss()
                         } label: {
-                            PlayerSearchResultRow(player: player)
+                            PlayerSearchResultRow(player: player, sharesName: player.sharesName(in: shared))
                         }
                         .buttonStyle(.plain)
                     }

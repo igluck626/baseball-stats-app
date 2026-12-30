@@ -58,12 +58,13 @@ struct AddFavoritePlayerSheet: View {
         } else if vm.results.isEmpty {
             ContentUnavailableView.search(text: trimmed)
         } else {
+            let shared = PlayerSearchResult.sharedNames(in: vm.results)
             List(vm.results) { player in
                 Button {
                     onPick(player)
                     dismiss()
                 } label: {
-                    PlayerSearchResultRow(player: player)
+                    PlayerSearchResultRow(player: player, sharesName: player.sharesName(in: shared))
                 }
                 .buttonStyle(.plain)
                 .listRowSeparatorTint(Color(.systemGray4))

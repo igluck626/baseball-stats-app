@@ -27,6 +27,8 @@ struct LeaderboardRow: View {
     var showsYear: Bool = true
     /// The stat the value is of, for VoiceOver.
     var statName: String? = nil
+    /// Someone else on the board has the same name, so the years go beside it.
+    var sharesName: Bool = false
 
     enum ValueFormat {
         /// Counting stats — HR / H / R / RBI / SB / BB / SO / W / SV /
@@ -104,7 +106,7 @@ struct LeaderboardRow: View {
 
     private func nameLine(lines: Int) -> some View {
         HStack(spacing: 6) {
-            Text(entry.player.name)
+            entry.player.nameText(withYears: sharesName)
                 .font(.title3.weight(.semibold))
                 .lineLimit(lines)
                 .minimumScaleFactor(lines == 1 ? 0.75 : 0.6)
@@ -150,7 +152,7 @@ struct LeaderboardRow: View {
     /// "Rank 1, Pete Crow-Armstrong, CHC, 9.1 WAR".
     private var spokenLabel: String {
         let heat = showHeat ? entry.player.heat_tier.flatMap { HeatTierBadge.spoken($0) } : nil
-        return ["Rank \(entry.rank)", entry.player.name,
+        return ["Rank \(entry.rank)", entry.player.name, sharesName ? entry.player.careerYears : nil,
                 entry.player.is_hof == true ? "Hall of Fame" : nil,
                 teamLine?.replacingOccurrences(of: " · ", with: " "),
                 [formattedValue, statName].compactMap { $0 }.joined(separator: " "),

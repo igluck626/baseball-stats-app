@@ -70,7 +70,7 @@ struct Game: Codable, Identifiable, Hashable {
 
     /// A side's code as the app writes it — "NYY", "SF", "ATH".
     func shortCode(_ team: TeamInfo) -> String {
-        currentClubCode(team.abbreviation ?? String(team.name.prefix(3)).uppercased(), season: seasonYear)
+        teamAbbreviation(for: team.abbreviation ?? String(team.name.prefix(3)).uppercased(), season: seasonYear)
     }
 
     /// The SEASON this game belongs to, from its own date.

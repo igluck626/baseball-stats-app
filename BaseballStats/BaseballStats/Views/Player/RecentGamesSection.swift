@@ -277,15 +277,4 @@ private func format3Local(_ value: Double?) -> String {
     return s
 }
 
-private func formatIPLocal(_ value: Double?) -> String {
-    guard let value else { return "—" }
-    // Innings pitched uses the .1 / .2 convention (= 1/3, 2/3 of an
-    // inning). Pull whole + fractional, snap fraction to {.0, .1, .2}.
-    let whole = Int(value)
-    let frac = value - Double(whole)
-    let third: String
-    if frac < 0.166 { third = ".0" }
-    else if frac < 0.5 { third = ".1" }
-    else { third = ".2" }
-    return StatNumber.grouped(whole) + third
-}
+private func formatIPLocal(_ value: Double?) -> String { StatNumber.innings(value) }

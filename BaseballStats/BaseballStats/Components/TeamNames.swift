@@ -39,7 +39,7 @@ let mlbTeamFullName: [String: String] = [
     "ANA": "Los Angeles Angels",
     "LAN": "Los Angeles Dodgers",
     "MIA": "Miami Marlins",
-    "FLO": "Miami Marlins",
+    "FLO": "Florida Marlins",
     "MIL": "Milwaukee Brewers",
     "MIN": "Minnesota Twins",
     "NYA": "New York Yankees",
@@ -71,6 +71,114 @@ let mlbTeamFullName: [String: String] = [
     "KC1": "Kansas City Athletics",
     "SLA": "St. Louis Browns",
     "CAL": "California Angels",
+    // Every other major-league club, 1871 on, as `team_seasons` names it (its best-known name where
+    // it had several). Cy Young's main club is the Spiders; without these he showed no team.
+    "BLA": "Baltimore Orioles",
+    "BLN": "Baltimore Orioles",
+    "BLF": "Baltimore Terrapins",
+    "BRF": "Brooklyn Tip-Tops",
+    "BUF": "Buffalo Blues",
+    "CHF": "Chicago Whales",
+    "IND": "Indianapolis Hoosiers",
+    "KCF": "Kansas City Packers",
+    "MLA": "Milwaukee Brewers",
+    "ML4": "Milwaukee Brewers",
+    "NEW": "Newark Pepper",
+    "PTF": "Pittsburgh Rebels",
+    "SE1": "Seattle Pilots",
+    "SLF": "St. Louis Terriers",
+    "CL4": "Cleveland Spiders",
+    "LS3": "Louisville Colonels",
+    "BFN": "Buffalo Bisons",
+    "BFP": "Buffalo Bisons",
+    "BL1": "Baltimore Canaries",
+    "BL2": "Baltimore Orioles",
+    "BL3": "Baltimore Orioles",
+    "BL4": "Baltimore Marylands",
+    "BLU": "Baltimore Monumentals",
+    "BR1": "Brooklyn Eckfords",
+    "BR2": "Brooklyn Atlantics",
+    "BR3": "Brooklyn Bridegrooms",
+    "BR4": "Brooklyn Gladiators",
+    "BRP": "Brooklyn Ward's Wonders",
+    "BS1": "Boston Red Stockings",
+    "BS2": "Boston Reds",
+    "BSP": "Boston Reds",
+    "BSU": "Boston Reds",
+    "CH1": "Chicago White Stockings",
+    "CH2": "Chicago White Stockings",
+    "CHP": "Chicago Pirates",
+    "CHU": "Chicago/Pittsburgh (Union League)",
+    "CL1": "Cleveland Forest Citys",
+    "CL2": "Cleveland Blues",
+    "CL3": "Cleveland Blues",
+    "CL5": "Columbus Buckeyes",
+    "CL6": "Columbus Solons",
+    "CLP": "Cleveland Infants",
+    "CN1": "Cincinnati Reds",
+    "CN2": "Cincinnati Red Stockings",
+    "CN3": "Cincinnati Kelly's Killers",
+    "CNU": "Cincinnati Outlaw Reds",
+    "DTN": "Detroit Wolverines",
+    "HAR": "Hartford Dark Blues",
+    "HR1": "Hartford Dark Blues",
+    "IN1": "Indianapolis Blues",
+    "IN2": "Indianapolis Hoosiers",
+    "IN3": "Indianapolis Hoosiers",
+    "KC2": "Kansas City Cowboys",
+    "KCN": "Kansas City Cowboys",
+    "KCU": "Kansas City Cowboys",
+    "LS1": "Louisville Grays",
+    "LS2": "Louisville Colonels",
+    "ML2": "Milwaukee Grays",
+    "ML3": "Milwaukee Brewers",
+    "MLU": "Milwaukee Brewers",
+    "NH1": "New Haven Elm Citys",
+    "NY2": "New York Mutuals",
+    "NY3": "New York Mutuals",
+    "NY4": "New York Metropolitans",
+    "NYP": "New York Giants",
+    "PH1": "Philadelphia Athletics",
+    "PH2": "Philadelphia Whites",
+    "PH3": "Philadelphia Centennials",
+    "PH4": "Philadelphia Athletics",
+    "PHN": "Philadelphia Athletics",
+    "PHP": "Philadelphia Athletics",
+    "PHU": "Philadelphia Keystones",
+    "PRO": "Providence Grays",
+    "PT1": "Pittsburgh Alleghenys",
+    "PTP": "Pittsburgh Burghers",
+    "RC1": "Rockford Forest Citys",
+    "RC2": "Rochester Broncos",
+    "RIC": "Richmond Virginians",
+    "SL1": "St. Louis Red Stockings",
+    "SL2": "St. Louis Brown Stockings",
+    "SL3": "St. Louis Brown Stockings",
+    "SL4": "St. Louis Browns",
+    "SL5": "St. Louis Maroons",
+    "SLU": "St. Louis Maroons",
+    "SPU": "St. Paul White Caps",
+    "SR1": "Syracuse Stars",
+    "SR2": "Syracuse Stars",
+    "TL1": "Toledo Blue Stockings",
+    "TL2": "Toledo Maumees",
+    "TRN": "Troy Trojans",
+    "TRO": "Troy Haymakers",
+    "WIL": "Wilmington Quicksteps",
+    "WOR": "Worcester Ruby Legs",
+    "WS3": "Washington Olympics",
+    "WS4": "Washington Nationals",
+    "WS5": "Washington Blue Legs",
+    "WS6": "Washington Nationals",
+    "WS7": "Washington Nationals",
+    "WS8": "Washington Nationals",
+    "WS9": "Washington Statesmen",
+    "WSU": "Washington Nationals",
+    "ALT": "Altoona Mountain City",
+    "ELI": "Elizabeth Resolutes",
+    "FW1": "Fort Wayne Kekiongas",
+    "KEO": "Keokuk Westerns",
+    "MID": "Middletown Mansfields",
 
     // Baseball-Reference codes that differ from Lahman
     "NYY": "New York Yankees",
@@ -129,9 +237,24 @@ private let mlbTeamAbbreviation: [String: String] = [
     // Modern rebrands — collapse historical codes to today's shorthand.
     "OAK": "ATH",   // 2025 rebrand: dropped Oakland, just "Athletics"
     "ANA": "LAA",   // 1997-2004 Anaheim era → current LA Angels
-    "FLO": "MIA",   // pre-2012 Florida Marlins → Miami
+    "FLO": "FLA",   // Florida Marlins, 1993-2011: the server's code for their games
     // Clubs that are gone: the same abbreviations the server prints on old games (`_RETRO_DISPLAY_ABBR`).
     "NY1": "NYG", "SLA": "SLB", "WS1": "WSH", "WS2": "WSH", "CL4": "CLV", "LS3": "LOU", "ML1": "MLN",
+    "KC1": "KC",    // Kansas City Athletics, 1955-1967: gone before the Royals came
+    "SE1": "SEP",   // Seattle Pilots, 1969
+    // Clubs that folded in the 1800s. Database codes tell them apart with digits ("CL5"); a reader wants the city.
+    "BFN": "BUF", "BFP": "BUF", "BL1": "BAL", "BL2": "BAL", "BL3": "BAL", "BL4": "BAL", "BLU": "BAL",
+    "BR1": "BRO", "BR2": "BRO", "BR3": "BRO", "BR4": "BRO", "BRP": "BRO", "BS1": "BOS", "BS2": "BOS",
+    "BSP": "BOS", "BSU": "BOS", "CH1": "CHI", "CH2": "CHI", "CHP": "CHI", "CHU": "CHI", "CL1": "CLE",
+    "CL2": "CLE", "CL3": "CLE", "CLP": "CLE", "CL5": "COL", "CL6": "COL", "CN1": "CIN", "CN2": "CIN",
+    "CN3": "CIN", "CNU": "CIN", "DTN": "DET", "HR1": "HAR", "IN1": "IND", "IN2": "IND", "IN3": "IND",
+    "KC2": "KC", "KCN": "KC", "KCU": "KC", "LS1": "LOU", "LS2": "LOU", "ML2": "MIL", "ML3": "MIL",
+    "MLU": "MIL", "ML4": "MIL", "NH1": "NH", "NY2": "NYU", "NY3": "NYU", "NY4": "NYP", "NYP": "NYG",
+    "PH1": "PHA", "PH2": "PHW", "PH3": "PHC", "PH4": "PHA", "PHN": "PHA", "PHP": "PHA", "PHU": "PHK",
+    "PT1": "PIT", "PTP": "PIT", "RC1": "ROK", "RC2": "ROC", "SL1": "STL", "SL2": "STL", "SL3": "STL",
+    "SL4": "STL", "SL5": "STL", "SLU": "STL", "SPU": "STP", "SR1": "SYR", "SR2": "SYR", "TL1": "TOL",
+    "TL2": "TOL", "TRN": "TRO", "WS3": "WSH", "WS4": "WSH", "WS5": "WSH", "WS6": "WSH", "WS7": "WSH",
+    "WS8": "WSH", "WS9": "WSH", "WSU": "WSH", "FW1": "FTW",
 ]
 
 /// Compact 3-letter team code suitable for narrow contexts (leaderboard
@@ -140,14 +263,19 @@ private let mlbTeamAbbreviation: [String: String] = [
 /// already in the recognized short form. Returns the input verbatim
 /// for unmapped tokens so callers can still render something rather
 /// than a blank.
+///
+/// This is the app's ONE list of club codes: the career table and the game logs
+/// each had their own, and printed "SLN" and "CL4" for clubs the other knew.
 func teamAbbreviation(for code: String) -> String {
     mlbTeamAbbreviation[code] ?? code
 }
 
-/// balldontlie still files the Athletics as "OAK"; since they left Oakland
-/// (2025) the app writes "ATH". An Oakland season keeps its own code.
-func currentClubCode(_ code: String, season: Int?) -> String {
-    code == "OAK" && (season ?? 0) >= 2025 ? "ATH" : code
+/// The abbreviation on a row that belongs to a season. The Athletics are "OAK"
+/// in a season they played in Oakland and "ATH" from 2025, when they left
+/// (balldontlie still files them as "OAK"). Every other club has one code.
+func teamAbbreviation(for code: String, season: Int?) -> String {
+    if code == "OAK", let season, season < 2025 { return "OAK" }
+    return teamAbbreviation(for: code)
 }
 
 /// Lahman team code → MLB Stats API numeric team id. Inverts the same table

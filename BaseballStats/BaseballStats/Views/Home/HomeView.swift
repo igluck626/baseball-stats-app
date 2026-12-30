@@ -106,15 +106,14 @@ struct HomeView: View {
             AskNavButton()
         }
         ToolbarItem(placement: .topBarTrailing) {
-            if store.bdlTeamId != nil {
-                Button {
-                    showingSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.body.weight(.semibold))
-                }
-                .accessibilityLabel("Settings")
+            // On the first screen too, before a team is chosen.
+            Button {
+                showingSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.body.weight(.semibold))
             }
+            .accessibilityLabel("Settings")
         }
     }
 
@@ -1685,13 +1684,7 @@ func formatLeaderValue(_ v: Double?, stat: String) -> String {
          "2B", "3B", "CG", "SHO":
         return StatNumber.grouped(Int(v.rounded()))
     case "IP":
-        let whole = Int(v.rounded(.down))
-        let frac  = v - Double(whole)
-        let outs: String
-        if      frac < 0.17 { outs = ".0" }
-        else if frac < 0.5  { outs = ".1" }
-        else                { outs = ".2" }
-        return StatNumber.grouped(whole) + outs
+        return StatNumber.innings(v)
     default:
         return String(format: "%.1f", v)
     }

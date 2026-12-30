@@ -11,6 +11,8 @@ import SwiftUI
 
 struct PlayerSearchResultRow: View {
     let player: PlayerSearchResult
+    /// Someone else in this list has the same name, so the years go beside it.
+    var sharesName = false
 
     var body: some View {
         // RECLAIMED. This is the same shape as LeaderboardRow — a full-width
@@ -21,9 +23,10 @@ struct PlayerSearchResultRow: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(player.name)
+                    nameText
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
                     // Recent-form accent next to the name; hidden for
                     // nil/neutral. Same icon/color as the profile meter.
@@ -41,7 +44,7 @@ struct PlayerSearchResultRow: View {
                         .lineLimit(1)
                 }
 
-                if let careerYears {
+                if !sharesName, let careerYears = player.careerYears {
                     Text(careerYears)
                         .font(.caption)
                         .foregroundStyle(.tertiary)
@@ -66,6 +69,8 @@ struct PlayerSearchResultRow: View {
     // The SF Symbol was the worst of the options: a generic grey person
     // repeated down a result list reads as an avatar that failed to load,
     // where nothing at all reads as a list of names.
+
+    private var nameText: Text { player.nameText(withYears: sharesName) }
 
     private var hofBadge: some View {
         Text("HOF")
@@ -99,26 +104,6 @@ struct PlayerSearchResultRow: View {
         case let (p?, nil): return p
         case let (nil, t?): return t
         default: return nil
-        }
-    }
-
-    /// Years active. "2010–2024" if both sides known; "Debut 2010" if the
-    /// player is still active and we don't have a final season yet.
-    ///
-    /// ⚠️ The closing year is `latest_season` — the most recent season row
-    /// the backend holds — falling back to `mlb_last_season`. The stored
-    /// column only clears when a man appears on BDL's ACTIVE roster, so this
-    /// row read "2023–2025" for a pitcher with twenty-one appearances in
-    /// 2026, asserting a career that had ended. For a genuinely retired
-    /// player the two agree, so the fallback costs nothing.
-    private var careerYears: String? {
-        switch (player.mlb_debut, player.latest_season ?? player.mlb_last_season) {
-        case let (debut?, last?):
-            return debut == last ? "\(debut)" : "\(debut)–\(last)"
-        case let (debut?, nil):
-            return "Debut \(debut)"
-        default:
-            return nil
         }
     }
 }

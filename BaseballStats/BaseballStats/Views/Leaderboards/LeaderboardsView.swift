@@ -438,7 +438,8 @@ struct LeaderboardsView: View {
     }
 
     private var resultsList: some View {
-        List {
+        let shared = PlayerSearchResult.sharedNames(in: viewModel.entries.map(\.player))
+        return List {
             ForEach(viewModel.entries) { entry in
                 ZStack {
                     NavigationLink(value: entry.player) { EmptyView() }
@@ -446,7 +447,8 @@ struct LeaderboardsView: View {
                     LeaderboardRow(entry: entry, format: rowFormat, showHeat: showHeat,
                                    // A season board's year is in the toolbar; only All-Time rows need their own.
                                    showsYear: viewModel.shownMode != .season,
-                                   statName: LeaderboardsViewModel.displayName(viewModel.shownStat))
+                                   statName: LeaderboardsViewModel.displayName(viewModel.shownStat),
+                                   sharesName: entry.player.sharesName(in: shared))
                 }
                 // Reclaims the vertical half of `.insetGrouped`'s default row
                 // inset: 6 rows fit before, 8 after, with the row itself
@@ -466,6 +468,8 @@ struct LeaderboardsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        // The style's own top margin left an empty strip under the controls, "How we calculate WAR" most of all.
+        .contentMargins(.top, 4, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .refreshable { await viewModel.refresh() }
         .readableListWidth()
