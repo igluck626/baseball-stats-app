@@ -716,12 +716,13 @@ struct RecordAdjustmentTests {
         #expect(r.contains(day("1898-04-16")), "the day after is in")
     }
 
-    /// A future date has no games by definition and must not be offerable.
-    @Test func theFutureIsNotSelectable() {
+    /// The arrow goes on into the schedule, so the calendar does too — but not
+    /// past the season ahead (`ScoresCalendarTests`).
+    @Test func theSeasonAheadIsSelectableAndNoMore() {
         let r = ScoresViewModel.selectableDateRange
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
         let nextDecade = Calendar.current.date(byAdding: .year, value: 10, to: Date())!
-        #expect(!r.contains(tomorrow))
+        #expect(r.contains(tomorrow))
         #expect(!r.contains(nextDecade))
         #expect(r.contains(Calendar.current.startOfDay(for: Date())), "today is selectable")
     }

@@ -65,6 +65,28 @@ enum StatDirection {
     }
 }
 
+/// Which value in a stat row gets the gold mark.
+enum CompareBest {
+    /// The best of two or more, ties included — but nobody when every player has
+    /// 0: two starters' 0 saves are not a tie worth marking.
+    static func isBest(_ mine: Double, among all: [Double], direction: StatDirection) -> Bool {
+        guard all.count >= 2, all.contains(where: { $0 != 0 }),
+              let best = direction == .higherBetter ? all.max() : all.min() else { return false }
+        return abs(mine - best) < 0.0000001
+    }
+}
+
+/// What a stat's line calls a player in the stacked layout.
+enum CompareNames {
+    /// The last name; the whole name beside another Martínez; the years too
+    /// beside another Ken Griffey.
+    static func short(_ name: String, years: String?, among names: [String]) -> String {
+        if names.filter({ $0 == name }).count > 1 { return [name, years].compactMap { $0 }.joined(separator: " ") }
+        let last = lastNameWithSuffix(name)
+        return names.filter { lastNameWithSuffix($0) == last }.count > 1 ? name : last
+    }
+}
+
 /// How a stat value is rendered in a cell.
 fileprivate enum StatFormat {
     case int          // 1,156   (comma-grouped counting stats)
@@ -649,6 +671,7 @@ final class PlayerCompareViewModel: ObservableObject {
 private enum CompareLayout {
     static let labelWidth:   CGFloat = 52
     static let columnWidth:  CGFloat = 118
+    static let addWidth:     CGFloat = 86
     static let headerHeight: CGFloat = 92
     static let rowHeight:    CGFloat = 36
     // `logoSize` (26) sized the club logo, then the badge that replaced it.
@@ -660,6 +683,11 @@ private enum CompareLayout {
 
 struct PlayerCompareView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// How much bigger the table's text is than at the default size: its columns
+    /// and rows grow with it, never below their default widths.
+    @ScaledMetric(relativeTo: .subheadline) private var textUnit: CGFloat = 1
+    private var scale: CGFloat { max(1, textUnit) }
     /// Passed explicitly (not `@EnvironmentObject`) because environment objects
     /// don't reliably cross the `.sheet` boundary — the same reason
     /// `ScheduleSheet` takes them.
@@ -711,7 +739,7 @@ struct PlayerCompareView: View {
                     if vm.players.isEmpty {
                         emptyPrompt
                     } else {
-                        comparisonCard
+                        if typeSize.isAccessibilitySize { stackedComparison } else { comparisonCard }
                         if !vm.hasComparison {
                             Text("Add at least one more \(typeNoun) to compare.")
                                 .font(.footnote)
@@ -932,7 +960,7 @@ struct PlayerCompareView: View {
                 // Solid, in the shade the label column's material comes out as.
                 Color(.systemBackground)
                     .overlay(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.06))
-                    .frame(height: CompareLayout.headerHeight)
+                    .frame(height: CompareLayout.headerHeight * scale)
                     .modifier(pinnedHeader)
                     .zIndex(1)
                 Divider().opacity(0.3)
@@ -941,12 +969,12 @@ struct PlayerCompareView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: CompareLayout.rowHeight)
+                        .frame(height: CompareLayout.rowHeight * scale)
                         .padding(.leading, 14)
                     if idx != vm.stats.count - 1 { Divider().opacity(0.3) }
                 }
             }
-            .frame(width: CompareLayout.labelWidth + 14)
+            .frame(width: CompareLayout.labelWidth * scale + 14)
             .background(.ultraThinMaterial)
             .overlay(alignment: .trailing) {
                 Rectangle().fill(Color.black.opacity(0.06)).frame(width: 0.5)
@@ -963,6 +991,7 @@ struct PlayerCompareView: View {
                             Divider().opacity(0.3)
                         }
                     }
+                    if vm.canAddMore { addTile }
                 }
                 .animation(.spring(response: 0.3), value: vm.players)
             }
@@ -970,6 +999,92 @@ struct PlayerCompareView: View {
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+    }
+
+    /// "Add" at the head of the next column, held in view like the names: the
+    /// button under the table is a screen away on a phone.
+    private var addTile: some View {
+        Button { showingSearch = true } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "plus.circle.fill").font(.title3)
+                Text("Add").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Color.accentColor)
+            .frame(width: CompareLayout.addWidth * scale, height: CompareLayout.headerHeight * scale)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(vm.isAdding)
+        .accessibilityLabel("Add Player")
+        .accessibilityIdentifier("compare.addTile")
+        .modifier(pinnedHeader)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The accessibility sizes: one block per stat, a line per player. Side by
+    /// side, the stat names were cut to "…" and the numbers lost their ends.
+    private var stackedComparison: some View {
+        let values = vm.displayValues()
+        return VStack(alignment: .leading, spacing: 16) {
+            ForEach(vm.players) { player in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    NavigationLink(value: player.result) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(player.name).font(.headline).foregroundStyle(.primary)
+                            Text(headerLine(player)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    removeButton(player)
+                }
+            }
+            ForEach(vm.stats) { stat in
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(stat.label).font(.subheadline).foregroundStyle(.secondary)
+                    ForEach(vm.players) { player in
+                        stackedValue(player: player, stat: stat, values: values)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func stackedValue(player: ComparePlayer, stat: CompareStat,
+                              values: [Int: [String: Double?]]) -> some View {
+        let best = isBest(player: player, stat: stat,
+                          isPitcher: vm.comparisonType?.isPitcher ?? false, values: values)
+        let number = Text(formatted(values[player.id]?[stat.label] ?? nil, format: stat.format))
+            .font(.headline.weight(best ? .bold : .regular))
+            .monospacedDigit()
+            .fixedSize()
+        let name = Text(CompareNames.short(player.name, years: player.result.careerYears,
+                                           among: vm.players.map(\.name))).font(.subheadline)
+        // On one line where both fit whole, else the number under the name.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { name.lineLimit(1).fixedSize(); Spacer(minLength: 0); number }
+            VStack(alignment: .leading, spacing: 2) { name; number }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if best { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(compareBestTint) }
+        }
+    }
+
+    /// "LAD", and the years too when two players here share a name: Ken Griffey
+    /// beside Ken Griffey.
+    private func headerLine(_ player: ComparePlayer) -> String {
+        let shares = player.result.sharesName(in: PlayerSearchResult.sharedNames(in: vm.players.map(\.result)))
+        return [teamLabel(player.teamCode), shares ? player.result.careerYears : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private func playerColumn(
@@ -1005,13 +1120,13 @@ struct PlayerCompareView: View {
                 if idx != vm.stats.count - 1 { Divider().opacity(0.3) }
             }
         }
-        .frame(width: CompareLayout.columnWidth)
+        .frame(width: CompareLayout.columnWidth * scale)
     }
 
     /// Holds a name tile at the top of the screen while its column scrolls by,
     /// stopping one row above the table's end.
     private var pinnedHeader: PinnedTableHeader {
-        PinnedTableHeader(limit: CGFloat(max(0, vm.stats.count - 1)) * CompareLayout.rowHeight)
+        PinnedTableHeader(limit: CGFloat(max(0, vm.stats.count - 1)) * (CompareLayout.rowHeight * scale))
     }
 
     /// Solid behind the held tiles, so the rows passing under them don't show.
@@ -1019,9 +1134,6 @@ struct PlayerCompareView: View {
 
     private func playerHeader(_ player: ComparePlayer) -> some View {
         let tint = TeamColors.color(for: player.teamCode) ?? .accentColor
-        // Ken Griffey beside Ken Griffey: the years join the club.
-        let shares = player.result.sharesName(in: PlayerSearchResult.sharedNames(in: vm.players.map(\.result)))
-        let line = [teamLabel(player.teamCode), shares ? player.result.careerYears : nil].compactMap { $0 }.joined(separator: " · ")
         return ZStack(alignment: .topTrailing) {
             NavigationLink(value: player.result) {
                 // No team mark. This header already states the club's colour
@@ -1035,14 +1147,14 @@ struct PlayerCompareView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(.primary)
-                    Text(line)
+                    Text(headerLine(player))
                         .font(.caption2)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: CompareLayout.headerHeight)
+                .frame(height: CompareLayout.headerHeight * scale)
                 .padding(.horizontal, 8)
                 .background(tint.opacity(0.12))
                 .background(headerBacking)
@@ -1070,6 +1182,7 @@ struct PlayerCompareView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Remove \(player.name)")
     }
 
     private func statCell(
@@ -1084,7 +1197,7 @@ struct PlayerCompareView: View {
             .font(.subheadline.weight(best ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(.primary)
-            .frame(width: CompareLayout.columnWidth, height: CompareLayout.rowHeight)
+            .frame(width: CompareLayout.columnWidth * scale, height: CompareLayout.rowHeight * scale)
             .background {
                 if best {
                     // Subtle inset gold pill — reads as a quiet highlight,
@@ -1107,21 +1220,18 @@ struct PlayerCompareView: View {
     // MARK: Best-value resolution
 
     /// True when `player` holds the best value in this stat row. Ties
-    /// highlight every tied player. Players missing the stat are ignored
-    /// and never win.
+    /// highlight every tied player, except all zeros. Players missing the stat
+    /// are ignored and never win.
     private func isBest(
         player: ComparePlayer,
         stat: CompareStat,
         isPitcher: Bool,
         values: [Int: [String: Double?]],
     ) -> Bool {
-        let all: [Double] = vm.players.compactMap { values[$0.id]?[stat.label] ?? nil }
-        guard all.count >= 2 else { return false }
         guard let mine = values[player.id]?[stat.label] ?? nil else { return false }
-        let direction = StatDirection.direction(for: stat.label, isPitcher: isPitcher)
-        let best = direction == .higherBetter ? all.max() : all.min()
-        guard let best else { return false }
-        return abs(mine - best) < 0.0000001
+        let all: [Double] = vm.players.compactMap { values[$0.id]?[stat.label] ?? nil }
+        return CompareBest.isBest(mine, among: all,
+                                  direction: .direction(for: stat.label, isPitcher: isPitcher))
     }
 
     // MARK: Formatting

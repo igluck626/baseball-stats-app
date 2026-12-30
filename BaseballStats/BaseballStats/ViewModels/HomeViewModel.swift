@@ -272,7 +272,7 @@ final class HomeViewModel: ObservableObject {
             opener = Self.firstRegularGame(seasonGames) ?? last.nextSeasonFirstGame
         }
         guard isShowing(bdlTeamId) else { return }      // switched team mid-load: the new load owns the page
-        let sorted = fetched.sorted {
+        let sorted = Game.numberingDoubleheaders(fetched).sorted {
             ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture)
         }
 
@@ -502,9 +502,8 @@ final class HomeViewModel: ObservableObject {
 
     /// The season's last finished game.
     nonisolated static func lastFinal(_ games: [BDLGame]) -> Game? {
-        games.filter { $0.status == "STATUS_FINAL" }
-            .max { ($0.startDate ?? .distantPast) < ($1.startDate ?? .distantPast) }?
-            .toGame()
+        Game.numberingDoubleheaders(games.filter { $0.status == "STATUS_FINAL" }.map { $0.toGame() })
+            .max { ($0.startDate ?? .distantPast) < ($1.startDate ?? .distantPast) }
     }
 
     /// The season's next game still to be played: not finished, not postponed

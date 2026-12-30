@@ -274,6 +274,9 @@ private struct ScheduleRow: View {
                 .lineLimit(1)
             // "NLDS · Game 2 · LAD leads 2-0"; nothing in the regular season.
             SeriesLine(game: game)
+            if let half = game.doubleheaderText {
+                Text(half).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
         }
     }
 

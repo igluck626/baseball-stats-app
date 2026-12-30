@@ -61,8 +61,49 @@ struct Game: Codable, Identifiable, Hashable {
     /// by balldontlie id and only knows the seasons balldontlie serves, so a
     /// Retrosheet-served game brings its own. nil for every other game.
     var seriesLine: String? = nil
+    /// Which half of a doubleheader a balldontlie game is, filled in from the
+    /// games listed with it (`numberingDoubleheaders`). Read `doubleheaderText`.
+    var listedDoubleheaderGame: Int? = nil
 
     var id: Int { gamePk }
+
+    /// "Game 1" / "Game 2" when the clubs met twice that day, else nil. One of
+    /// our own games carries the number in its id's last digit (0 = the only
+    /// game; see the server's `_synthetic_game_pk`).
+    var doubleheaderText: String? {
+        let number = isHistorical ? (-gamePk) % 10 : (listedDoubleheaderGame ?? 0)
+        return number > 0 ? "Game \(number)" : nil
+    }
+
+    /// The same games, with each doubleheader's halves numbered by start time.
+    /// balldontlie sends no number of its own. A postponed or cancelled game
+    /// doesn't count: a makeup listed on the same day is not a doubleheader.
+    static func numberingDoubleheaders(_ games: [Game]) -> [Game] {
+        func key(_ g: Game) -> String? {
+            guard !g.isHistorical, g.phase != .postponed, g.phase != .other,
+                  let day = g.dayText, let a = g.bdlAwayTeamId, let h = g.bdlHomeTeamId else { return nil }
+            return "\(day)|\(min(a, h))|\(max(a, h))"
+        }
+        let groups = Dictionary(grouping: games.filter { key($0) != nil }) { key($0) ?? "" }
+        var numbers: [Int: Int] = [:]
+        for group in groups.values where group.count > 1 {
+            let ordered = group.sorted { ($0.gameDate, $0.gamePk) < ($1.gameDate, $1.gamePk) }
+            for (i, g) in ordered.enumerated() { numbers[g.gamePk] = i + 1 }
+        }
+        return games.map { g in
+            var g = g
+            g.listedDoubleheaderGame = numbers[g.gamePk]
+            return g
+        }
+    }
+
+    /// The code a side's colour is looked up by: balldontlie's team id when the
+    /// game has one, else the club our own games name by abbreviation and year
+    /// (balldontlie has no games before 2002). nil for a club with no colour.
+    func colorCode(for team: TeamInfo, bdlTeamId: Int?) -> String? {
+        if let code = bdlTeamId.flatMap({ bdlToLahmanTeamId[$0] }) { return code }
+        return TeamColors.clubCode(abbreviation: team.abbreviation, season: seasonYear)
+    }
 
     /// Whether this game counts toward a REGULAR-season figure — every "add
     /// today's game" bump checks it. See `SeasonType`.

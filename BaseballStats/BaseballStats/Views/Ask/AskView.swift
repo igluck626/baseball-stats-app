@@ -176,7 +176,8 @@ struct AskView: View {
                                     viewModel.ask(exchange.question, playerId: id)
                                 }
                             },
-                            onSelectPlayer: { mlbamId in resolveAndPush(mlbamId) }
+                            onSelectPlayer: { mlbamId in resolveAndPush(mlbamId) },
+                            onRetry: { viewModel.retry(exchange.id) }
                         )
                         .id(exchange.id)
                     }
@@ -287,7 +288,9 @@ struct AskView: View {
 
     private var inputBar: some View {
         HStack(spacing: 10) {
-            TextField("Ask a question…", text: $viewModel.draft)
+            // Grows to five lines, so a long question can be read before it's sent.
+            TextField("Ask a question…", text: $viewModel.draft, axis: .vertical)
+                .lineLimit(1...5)
                 .accessibilityIdentifier("ask.draft")
                 .textFieldStyle(.plain)
                 .submitLabel(.send)
@@ -295,7 +298,13 @@ struct AskView: View {
                 .onSubmit(viewModel.submitDraft)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
-                .background(Capsule().fill(Color(.secondarySystemBackground)))
+                .background(RoundedRectangle(cornerRadius: 22).fill(Color(.secondarySystemBackground)))
+                // A field that grows takes Return as a new line; here Return sends.
+                .onChange(of: viewModel.draft) { old, new in
+                    guard new.count == old.count + 1, new.filter(\.isNewline).count == 1 else { return }
+                    viewModel.draft = old
+                    viewModel.submitDraft()
+                }
 
             Button(action: viewModel.submitDraft) {
                 Image(systemName: "arrow.up.circle.fill")
@@ -303,6 +312,7 @@ struct AskView: View {
                     .foregroundStyle(canSend ? Color.accentColor : Color(.tertiaryLabel))
             }
             .disabled(!canSend)
+            .accessibilityLabel("Send")
         }
         .padding(.horizontal)
         .readableContentWidth()   // the field and button; the bar still spans the window
@@ -346,6 +356,7 @@ struct AskExchangeCard: View {
     let exchange: AskExchange
     let onSelectCandidate: (AskCandidate) -> Void
     let onSelectPlayer: (Int) -> Void
+    var onRetry: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -403,6 +414,9 @@ struct AskExchangeCard: View {
                 Image(systemName: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
             }
+            Button("Try Again", action: onRetry)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("ask.tryAgain")
         }
     }
 }

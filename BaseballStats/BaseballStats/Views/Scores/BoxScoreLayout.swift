@@ -138,6 +138,15 @@ struct BoxTableColumns: Equatable {
     var batting = Batting()
     var pitching = Pitching()
 
+    /// The same table with no PC column, its width shared among the others so the
+    /// table still ends where the batting table does.
+    func withoutPitchCount() -> BoxTableColumns {
+        var cols = self
+        cols.pitching.pc = 0
+        cols.pitching = cols.pitching.scaled(pitching.total / cols.pitching.total)
+        return cols
+    }
+
     /// A stretched name column stops here; past it a name only moves further
     /// from its numbers.
     static let nameCap: CGFloat = 170

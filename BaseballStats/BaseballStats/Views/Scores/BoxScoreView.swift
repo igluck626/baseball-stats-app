@@ -1162,7 +1162,7 @@ struct BoxScoreView: View {
                 )
             }
             // "Oct 31, 2026 · American Family Field", one Text so it wraps whole.
-            let dayAndPark = [vm.game.dayText, vm.game.venue?.name].compactMap { $0 }.joined(separator: " · ")
+            let dayAndPark = [vm.game.doubleheaderText, vm.game.dayText, vm.game.venue?.name].compactMap { $0 }.joined(separator: " · ")
             if !dayAndPark.isEmpty {
                 Text(dayAndPark)
                     .font(.caption)
@@ -1268,14 +1268,14 @@ struct BoxScoreView: View {
     ///
     /// For a Retrosheet game the BDL team id is the second chance: the slate
     /// attaches it when it matches our game to the provider's, which happens
-    /// from 2002. Before that there is no id of any kind, no colour can be
-    /// known, and this returns nil — see the call sites, which then draw no
-    /// bar at all rather than a grey one.
+    /// from 2002. Before that the club is read from its abbreviation and the
+    /// year (`Game.colorCode`). nil for a club with no colour — see the call
+    /// sites, which then draw no bar at all rather than a grey one.
     private func lahmanCode(for team: TeamInfo, bdlTeamId: Int?) -> String? {
         if team.id != 0, let code = MLBTeamCatalog.lahmanCode(forMLBAMId: team.id) {
             return code
         }
-        return bdlTeamId.flatMap { bdlToLahmanTeamId[$0] }
+        return vm.game.colorCode(for: team, bdlTeamId: bdlTeamId)
     }
 
     /// The team's mark and abbreviation open its page, when it is a club
@@ -1698,7 +1698,7 @@ struct BoxScoreView: View {
                 Text(team.team.name).font(.headline).accessibilityAddTraits(.isHeader)
             }
             battingTable(team: team, cols: cols)
-            pitchingTable(team: team, cols: cols)
+            pitchingTable(team: team, cols: showsPitchCounts(bs) ? cols : cols.withoutPitchCount())
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { teamCardInner = $0 }
         .padding(.horizontal, 14)
@@ -1858,6 +1858,17 @@ struct BoxScoreView: View {
         }
         return .fitted(to: teamCardInner, name: BoxScoreLayout.nameColumn,
                        textScale: BoxScoreLayout.textScale(typeSize))
+    }
+
+    /// Whether the pitching tables have a PC column. Pitches weren't counted in
+    /// most old games, and there it was a column of dashes. One answer for both
+    /// clubs, so their tables match. A balldontlie game always has it: a live
+    /// game's counts arrive after its names.
+    private func showsPitchCounts(_ bs: BoxScoreResponse) -> Bool {
+        guard vm.game.usesRetrosheetBoxScore else { return true }
+        return [bs.teams.away, bs.teams.home].contains { team in
+            team.players.values.contains { $0.stats?.pitching?.pitchCount != nil }
+        }
     }
 
     /// The linescore's columns, on the same terms as `tableColumns`.
@@ -2094,7 +2105,7 @@ struct BoxScoreView: View {
             pitchingHeaderCell("BB",  width: cols.pitching.bb)
             pitchingHeaderCell("SO",  width: cols.pitching.so)
             pitchingHeaderCell("ERA", width: cols.pitching.era)
-            pitchingHeaderCell("PC",  width: cols.pitching.pc)
+            if cols.pitching.pc > 0 { pitchingHeaderCell("PC", width: cols.pitching.pc) }
         }
     }
 
@@ -2124,7 +2135,7 @@ struct BoxScoreView: View {
                 cell(pit?.strikeOuts,  width: cols.pitching.so)
                 Text(era).font(.caption).monospacedDigit()
                     .frame(width: cols.pitching.era, alignment: .trailing)
-                cell(pit?.pitchCount,  width: cols.pitching.pc)
+                if cols.pitching.pc > 0 { cell(pit?.pitchCount, width: cols.pitching.pc) }
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())
@@ -2267,10 +2278,12 @@ struct BoxScoreView: View {
             // ERA deliberately blank — see batting-totals comment.
             Text("")
                 .frame(width: cols.pitching.era, alignment: .trailing)
-            Text(pcAny ? String(pcTotal) : "—")
-                .font(.caption.weight(.semibold))
-                .monospacedDigit()
-                .frame(width: cols.pitching.pc, alignment: .trailing)
+            if cols.pitching.pc > 0 {
+                Text(pcAny ? String(pcTotal) : "—")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .frame(width: cols.pitching.pc, alignment: .trailing)
+            }
         }
         .padding(.vertical, 2)
     }

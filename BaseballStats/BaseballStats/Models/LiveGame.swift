@@ -833,6 +833,8 @@ extension Game {
             bdlHomeTeamId: bdlHomeTeamId,
             bdlGameId:     bdlGameId,
             seasonType:    seasonType,
+            seriesLine:    seriesLine,
+            listedDoubleheaderGame: listedDoubleheaderGame,
         )
     }
 
@@ -881,6 +883,8 @@ extension Game {
             bdlHomeTeamId: bdlHomeTeamId,
             bdlGameId:     bdlGameId,
             seasonType:    seasonType,
+            seriesLine:    seriesLine,
+            listedDoubleheaderGame: listedDoubleheaderGame,
         )
     }
 }

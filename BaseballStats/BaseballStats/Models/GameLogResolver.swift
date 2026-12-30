@@ -98,10 +98,11 @@ enum GameLogResolver {
         if source(season: season) == .provider {
             guard let id = Int(gameId) else { throw Failure.notInSlate }
             let games = (try? await bdl.getGames(date: dateString)) ?? []
-            guard let match = games.first(where: { $0.id == id }) else {
+            guard let match = Game.numberingDoubleheaders(games.map { $0.toGame() })
+                .first(where: { $0.gamePk == id }) else {
                 throw Failure.notInSlate
             }
-            return match.toGame()
+            return match
         }
 
         // HISTORICAL: our slate is authoritative for the box score; BDL only

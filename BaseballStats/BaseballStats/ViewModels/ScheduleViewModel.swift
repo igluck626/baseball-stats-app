@@ -49,8 +49,7 @@ final class ScheduleViewModel: ObservableObject {
                 if !last.isEmpty { bdlGames = last; shown = year - 1 }
             }
             self.seasonYear = shown
-            let games = bdlGames
-                .map { $0.toGame() }
+            let games = Game.numberingDoubleheaders(bdlGames.map { $0.toGame() })
                 .sorted {
                     ($0.startDate ?? .distantFuture)
                         < ($1.startDate ?? .distantFuture)

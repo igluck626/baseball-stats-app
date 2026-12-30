@@ -439,6 +439,14 @@ struct PlayerProfileScreen: View {
         // with a different (award, year, league), so consecutive
         // chiclet taps swap the sheet's content instead of
         // requiring a dismiss in between.
+        .alert("Couldn't open that box score", isPresented: Binding(
+            get: { gameLogTapError != nil },
+            set: { if !$0 { gameLogTapError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(gameLogTapError ?? "")
+        }
         .sheet(item: $presentingVoting) { destination in
             AwardVotingView(destination: destination,
                             boxScoreContext: boxScoreContext)
@@ -1893,9 +1901,9 @@ struct PlayerProfileScreen: View {
                     gameId: gameId, dateString: date, season: season)
                 ctx.path.wrappedValue.append(game)
             } catch {
-                gameLogTapError = "Couldn't open that box score."
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                if gameLogTapError != nil { gameLogTapError = nil }
+                gameLogTapError = error is GameLogResolver.Failure
+                    ? "This game isn't in that day's list of games."
+                    : "Check your connection and try again."
             }
         }
     }

@@ -35,6 +35,36 @@ enum TeamColors {
         return dark ? base.brightenedForDarkText() : base
     }
 
+    /// The colour table's code for a club as our own old games spell it ("KC",
+    /// "WSH", "NYG"). The season settles the ones two clubs shared: Kansas City
+    /// was the Athletics' until 1967, and Washington had a different club in
+    /// 1901-60, 1961-71 and from 2005. nil when the table has no colour for it.
+    static func clubCode(abbreviation: String?, season: Int?) -> String? {
+        guard let abbr = abbreviation?.uppercased(), !abbr.isEmpty else { return nil }
+        let year = season ?? 0
+        let code: String
+        switch abbr {
+        case "KC":  code = year < 1969 ? "KC1" : "KCA"
+        case "WSH":
+            switch year {
+            case ..<1901:     return nil          // the 1890s club folded
+            case 1901...1960: code = "WS1"
+            case 1961...1971: code = "WS2"
+            default:          code = "WAS"
+            }
+        case "NYG": code = "NY1"
+        case "SLB": code = "SLA"
+        case "SF":  code = "SFN"
+        case "SD":  code = "SDN"
+        case "TB":  code = "TBA"
+        case "CHW": code = "CHA"
+        case "SEP": code = "SE1"
+        case "FLA": code = "FLO"
+        default:    code = abbr
+        }
+        return hexByCode[code] == nil ? nil : code
+    }
+
     /// Most-distinctive brand color per franchise, plus aliases. We
     /// pick the team's defining color rather than always reaching for
     /// their primary dark — half the league shares some shade of navy,
@@ -111,6 +141,7 @@ enum TeamColors {
         "WS1": "#D31145",   // Senators → Twins
         "WS2": "#003278",   // Senators → Rangers
         "CAL": "#8B0000",   // California Angels
+        "SE1": "#1A4A1A", "ML4": "#1A4A1A",                     // Pilots, American League Brewers
     ]
 }
 

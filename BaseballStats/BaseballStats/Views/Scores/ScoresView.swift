@@ -113,11 +113,23 @@ final class ScoresViewModel: ObservableObject {
         c.year = 1898; c.month = 4; c.day = 15
         let cal = Calendar(identifier: .gregorian)
         let floor = cal.date(from: c) ?? Date(timeIntervalSince1970: 0)
-        let today = Calendar.current.startOfDay(for: Date())
+        let ceiling = lastSelectableDate(from: Date())
         // Guard the degenerate case rather than trapping: `ClosedRange`
         // crashes if the bounds cross, and a device clock set before 1898
         // should not take the app down.
-        return floor <= today ? floor...today : floor...floor
+        return floor <= ceiling ? floor...ceiling : floor...floor
+    }
+
+    /// The calendar reaches the end of the season being played, or of the next
+    /// one once this year's is over. It stopped at today, while the arrow beside
+    /// it went on into the schedule.
+    static func lastSelectableDate(from now: Date, calendar: Calendar = .current) -> Date {
+        let today = calendar.startOfDay(for: now)
+        let year = calendar.component(.year, from: today)
+        func seasonEnd(_ y: Int) -> Date {
+            calendar.date(from: DateComponents(year: y, month: 11, day: 15)) ?? today
+        }
+        return today <= seasonEnd(year) ? seasonEnd(year) : seasonEnd(year + 1)
     }
 
     /// Whether the slate for `date` comes from our Retrosheet tables instead
@@ -333,10 +345,10 @@ final class ScoresViewModel: ObservableObject {
             return matched.sorted { ($0.teams.away.team.abbreviation ?? "")
                                   < ($1.teams.away.team.abbreviation ?? "") }
         } else {
-            return try await slate.getGames(date: ScoresViewModel.iso(date),
-                                            bypassCache: bypassCache)
-                .map { $0.toGame() }
-                .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
+            return Game.numberingDoubleheaders(
+                try await slate.getGames(date: ScoresViewModel.iso(date), bypassCache: bypassCache)
+                    .map { $0.toGame() }
+                    .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) })
         }
     }
 
@@ -955,11 +967,20 @@ struct ScoresView: View {
         }
     }
 
+    /// A day to come may only be waiting for its schedule: next season's isn't
+    /// listed for much of the winter.
+    static func noGamesText(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let day = cardDateFormatter.string(from: date)
+        return calendar.startOfDay(for: date) > calendar.startOfDay(for: now)
+            ? "No MLB games are listed yet for \(day)."
+            : "No MLB games scheduled for \(day)."
+    }
+
     private var noGames: some View {
         ContentUnavailableView {
             Label("No games", systemImage: "calendar")
         } description: {
-            Text("No MLB games scheduled for \(ScoresView.cardDateFormatter.string(from: vm.selectedDate)).")
+            Text(Self.noGamesText(for: vm.selectedDate))
         } actions: {
             // Offseason only: the arrows would take weeks of taps to reach a game.
             if let lastGame, countdownStore.countdown?.isActive == true, vm.selectedDate > lastGame {
@@ -1153,6 +1174,7 @@ private struct GameCard: View {
                     .foregroundStyle(statusColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
+                DoubleheaderLabel(game: game)
                 if let detail = statusDetail {
                     Text(detail)
                         .font(.caption)
@@ -1180,7 +1202,7 @@ private struct GameCard: View {
         HStack(spacing: 10) {
             // Colour, not a circle of letters: the abbreviation is the very
             // next thing in the row. 18pt matches the .subheadline line it leads.
-            TeamColorSwatch(code: bdlTeamId.flatMap { bdlToLahmanTeamId[$0] })
+            GameTeamSwatch(code: game.colorCode(for: side.team, bdlTeamId: bdlTeamId))
 
             Text(game.shortCode(side.team))
                 .font(.subheadline.weight(winner ? .bold : .semibold))
@@ -1343,6 +1365,7 @@ private struct FinalGameCard: View {
     /// notable hit in the game. Same key scheme + lifecycle as
     /// `pitcherRecordsByBDL`. Drives the HR summary line.
     @State private var batterStatsAtDateByBDL: [Int: BatterStatsAtDate] = [:]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 10) {
@@ -1400,12 +1423,9 @@ private struct FinalGameCard: View {
                     Divider()
                     linescore
                 }
-                if hasAnyDecision {
-                    Divider()
-                    decisions
-                }
+                Divider()
+                decisionsAndButton
                 hrSummary
-                boxScoreButton
             }
         }
         .padding(.horizontal, 14)
@@ -1627,6 +1647,7 @@ private struct FinalGameCard: View {
                 Text("FINAL")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                DoubleheaderLabel(game: game)
                 // The score above is the one on the field; the result counted
                 // is the forfeit's, which the records reflect.
                 if record?.isForfeit == true {
@@ -1651,7 +1672,7 @@ private struct FinalGameCard: View {
         return HStack(spacing: 10) {
             // Colour, not a circle of letters: the abbreviation is the very
             // next thing in the row. 18pt matches the .subheadline line it leads.
-            TeamColorSwatch(code: bdlTeamId.flatMap { bdlToLahmanTeamId[$0] })
+            GameTeamSwatch(code: game.colorCode(for: side.team, bdlTeamId: bdlTeamId))
 
             Text(game.shortCode(side.team))
                 .font(.subheadline.weight(isWinner ? .bold : .semibold))
@@ -1954,6 +1975,21 @@ private struct FinalGameCard: View {
 
     // MARK: Expanded — box score nav
 
+    /// The button sits beside the decisions, at the top of their row, because
+    /// they load a moment after the card opens: below them it slid down just as
+    /// a finger reached it. At the accessibility sizes it goes above them.
+    private var decisionsAndButton: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return layout {
+            if typeSize.isAccessibilitySize { boxScoreButton }
+            if hasAnyDecision { decisions } else { Spacer(minLength: 0) }
+            if !typeSize.isAccessibilitySize { boxScoreButton }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var boxScoreButton: some View {
         Button {
             path.append(game)
@@ -1969,7 +2005,30 @@ private struct FinalGameCard: View {
             .background(Capsule().fill(Color.accentColor))
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .fixedSize()
+    }
+}
+
+/// "Game 2" under a card's status, when the clubs met twice that day.
+private struct DoubleheaderLabel: View {
+    let game: Game
+
+    var body: some View {
+        if let text = game.doubleheaderText {
+            Text(text)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A card's team stripe. A club with no colour leaves the space empty: a grey
+/// bar beside a coloured one reads as a colour that didn't load.
+private struct GameTeamSwatch: View {
+    let code: String?
+
+    var body: some View {
+        TeamColorSwatch(code: code).opacity(code == nil ? 0 : 1)
     }
 }
 
@@ -2154,6 +2213,7 @@ private struct LiveGameCard: View {
             VStack(alignment: .trailing, spacing: 6) {
                 LiveBadge()
                 inningArrow
+                DoubleheaderLabel(game: game)
             }
             .frame(minWidth: 60, alignment: .trailing)
         }
@@ -2166,7 +2226,7 @@ private struct LiveGameCard: View {
         return HStack(spacing: 10) {
             // Colour, not a circle of letters: the abbreviation is the very
             // next thing in the row. 18pt matches the .subheadline line it leads.
-            TeamColorSwatch(code: bdlTeamId.flatMap { bdlToLahmanTeamId[$0] })
+            GameTeamSwatch(code: game.colorCode(for: side.team, bdlTeamId: bdlTeamId))
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {

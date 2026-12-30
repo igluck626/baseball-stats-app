@@ -17,6 +17,8 @@ import Foundation
 struct AskExchange: Identifiable {
     let id: UUID
     let question: String
+    /// The player picked from an ambiguous name, kept so Try Again asks the same thing.
+    var playerId: Int? = nil
     var state: State
 
     enum State {
@@ -71,13 +73,23 @@ final class AskViewModel: ObservableObject {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        let exchange = AskExchange(id: UUID(), question: trimmed, state: .loading)
+        let exchange = AskExchange(id: UUID(), question: trimmed, playerId: playerId, state: .loading)
         exchanges.append(exchange)
-        let id = exchange.id
+        send(exchange)
+    }
 
+    /// Try Again on a failed question: asked again in its own card.
+    func retry(_ id: UUID) {
+        guard let exchange = exchanges.first(where: { $0.id == id }), case .failed = exchange.state else { return }
+        update(id, .loading)
+        send(exchange)
+    }
+
+    private func send(_ exchange: AskExchange) {
+        let id = exchange.id
         Task {
             do {
-                let response = try await api.ask(question: trimmed, playerId: playerId)
+                let response = try await api.ask(question: exchange.question, playerId: exchange.playerId)
                 update(id, .loaded(response))
             } catch let error as APIError {
                 update(id, .failed(error.errorDescription ?? "Something went wrong."))
