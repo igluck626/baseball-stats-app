@@ -23,6 +23,8 @@ struct LeaderboardRow: View {
     /// seasons, all-time, and career. Defaults to false so any caller that
     /// forgets to set it can't accidentally show stale form.
     var showHeat: Bool = false
+    /// Whether the row carries its season ("LAA · 2004"): only where rows are of different years.
+    var showsYear: Bool = true
     /// The stat the value is of, for VoiceOver.
     var statName: String? = nil
 
@@ -145,7 +147,7 @@ struct LeaderboardRow: View {
             .foregroundStyle(.tertiary)
     }
 
-    /// "Rank 1, Pete Crow-Armstrong, CHC 2026, 9.1 WAR".
+    /// "Rank 1, Pete Crow-Armstrong, CHC, 9.1 WAR".
     private var spokenLabel: String {
         let heat = showHeat ? entry.player.heat_tier.flatMap { HeatTierBadge.spoken($0) } : nil
         return ["Rank \(entry.rank)", entry.player.name,
@@ -216,7 +218,7 @@ struct LeaderboardRow: View {
             guard let code = entry.player.teamCode, !code.isEmpty else { return nil }
             return teamAbbreviation(for: code)
         }()
-        let yearText = entry.year.map(String.init)
+        let yearText = showsYear ? entry.year.map(String.init) : nil
         switch (teamCode, yearText) {
         case let (team?, year?): return "\(team) · \(year)"
         case let (team?, nil):   return team

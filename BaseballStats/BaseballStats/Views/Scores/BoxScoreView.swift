@@ -1161,10 +1161,13 @@ struct BoxScoreView: View {
                     isHome:    true,
                 )
             }
-            if let venue = vm.game.venue?.name {
-                Text(venue)
+            // "Oct 31, 2026 · American Family Field", one Text so it wraps whole.
+            let dayAndPark = [vm.game.dayText, vm.game.venue?.name].compactMap { $0 }.joined(separator: " · ")
+            if !dayAndPark.isEmpty {
+                Text(dayAndPark)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 14)

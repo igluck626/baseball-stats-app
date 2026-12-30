@@ -89,7 +89,7 @@ struct SearchView: View {
         let teams = MLBTeamCatalog.matching(trimmed)
         if !teams.isEmpty {
             resultsList(teams: teams)
-        } else if viewModel.isLoading && viewModel.results.isEmpty {
+        } else if viewModel.isWaiting && viewModel.results.isEmpty {
             loadingState
         } else if let message = viewModel.errorMessage, viewModel.results.isEmpty {
             errorState(message)
@@ -143,7 +143,7 @@ struct SearchView: View {
                 } header: {
                     if !teams.isEmpty { Text("Players") }
                 }
-            } else if viewModel.isLoading {
+            } else if viewModel.isWaiting {
                 Section("Players") { ProgressView().frame(maxWidth: .infinity) }
             } else if viewModel.errorMessage != nil {
                 Section("Players") {
@@ -196,18 +196,17 @@ struct SearchView: View {
                         starters: viewModel.heat.cold_starters,
                         relievers: viewModel.heat.cold_relievers,
                     )
-                } else if viewModel.isLoadingHeat {
-                    ProgressView()
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
+                } else if !viewModel.landingDecided {
+                    // The shelf's own shape, so nothing moves when it fills.
+                    browseShelf(title: "Active Stars", players: [], hidesTitle: true)
                 } else {
                     // Fallback when no heat is computed yet — keep the
                     // landing from going blank with the curated shelf.
                     browseShelf(title: "Active Stars", players: viewModel.activeStars)
                 }
 
-                baseballHistorySection
+                // Once the shelves above are known, so it doesn't jump down past them.
+                if viewModel.landingDecided { baseballHistorySection }
             }
             .padding(.top, 16)
             .padding(.bottom, 24)
@@ -372,12 +371,15 @@ struct SearchView: View {
     private func browseShelf(
         title: String,
         players: [PlayerSearchResult],
+        hidesTitle: Bool = false,
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 16)
+                .opacity(hidesTitle ? 0 : 1)
+                .accessibilityHidden(hidesTitle)
 
             if players.isEmpty {
                 // The fetch hasn't landed yet (or every id failed).
@@ -586,22 +588,30 @@ private struct BrowseCard: View {
         .foregroundStyle(.primary)
     }
 
-    /// Skeleton card — neutral material with a shimmering disc in
-    /// place of the headshot. Used while the parallel fetch is in
-    /// flight; the layout matches a real card so the swap is silent.
-    static var placeholder: some View {
-        VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color(.systemGray5))
-                .frame(width: 80, height: 12)
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color(.systemGray5))
-                .frame(width: 56, height: 10)
+    /// Skeleton card: the real card's own lines of text, blank, with a grey bar on each, so it is the
+    /// same size at every text size and nothing moves when the player lands.
+    static var placeholder: some View { Placeholder() }
+
+    private struct Placeholder: View {
+        @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 116
+
+        var body: some View {
+            VStack(spacing: 8) {
+                Text(" ").font(.subheadline.weight(.semibold)).frame(width: width * 0.7).overlay { bar(12) }
+                Text(" ").font(.caption2).frame(width: width * 0.48).overlay { bar(10) }
+            }
+            .frame(width: width)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 8)
+            .background(SearchCardBackground())
+            .accessibilityHidden(true)
         }
-        .frame(width: 116)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 8)
-        .background(SearchCardBackground())
+
+        private func bar(_ height: CGFloat) -> some View {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color(.systemGray5))
+                .frame(height: height)
+        }
     }
 
     /// "OF · NYY" / "RF" / "Team" — same precedence the row uses

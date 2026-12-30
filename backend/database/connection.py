@@ -25,9 +25,14 @@ _SessionFactory = None
 # production; replacing it would silently make those checks writable.
 _NO_PARALLEL = "-c max_parallel_workers_per_gather=0"
 
+# ⚠️ NO JIT EITHER. The Negro Leagues views make Postgres overestimate small queries, so it compiled each one before
+# running it: 165 ms of a 170 ms scan of `players`, every time (2026-12-29). Measured the same day against the live
+# database: Hot/Cold 1.4 s -> 0.3 s, a name search half as long, career and all-time leaderboards no slower.
+_NO_JIT = "-c jit=off"
+
 
 def _connect_options() -> str:
-    return f"{os.environ.get('PGOPTIONS', '').strip()} {_NO_PARALLEL}".strip()
+    return f"{os.environ.get('PGOPTIONS', '').strip()} {_NO_PARALLEL} {_NO_JIT}".strip()
 
 
 if _DATABASE_URL:

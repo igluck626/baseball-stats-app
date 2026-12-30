@@ -17,6 +17,15 @@ final class SearchViewModel: ObservableObject {
     @Published var results: [PlayerSearchResult] = []
     @Published var isLoading: Bool = false
     @Published var errorMessage: String? = nil
+    /// The query the results on screen answer (or failed to), trimmed. nil until one has come back.
+    @Published private(set) var answeredQuery: String?
+
+    /// Whether what's typed is still waiting for its answer, from the first keystroke. `isLoading` alone
+    /// starts after the 0.4 s debounce, and "No Results" showed for a real player until then.
+    var isWaiting: Bool {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.count >= 2 && (isLoading || query != answeredQuery)
+    }
     /// Curated discover-shelf for the idle landing state. Order is
     /// preserved across the parallel fetch via re-keying by MLBAM id.
     /// Now a FALLBACK — only shown when no heat has been computed yet.
@@ -28,6 +37,8 @@ final class SearchViewModel: ObservableObject {
     @Published var isLoadingHeat: Bool = false
     private var didLoadHeat = false
     private var didTryHeat = false
+    /// The first Hot/Cold answer is in (or failed): the landing knows which shelf it shows.
+    @Published private(set) var landingDecided = false
 
     /// True once a heat fetch has succeeded with at least one rated player.
     var hasHeat: Bool { !heat.isEmpty }
@@ -83,11 +94,13 @@ final class SearchViewModel: ObservableObject {
             // a newer task will have cancelled this one.
             guard !Task.isCancelled else { return }
             results = players
+            answeredQuery = query
             isLoading = false
         } catch {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
             results = []
+            answeredQuery = query
             isLoading = false
         }
     }
@@ -152,6 +165,7 @@ final class SearchViewModel: ObservableObject {
             didLoadHeat = true
         }
         isLoadingHeat = false
+        landingDecided = true
     }
 
     /// Resolve a heat-card player_id to the full `PlayerSearchResult` the
@@ -167,6 +181,7 @@ final class SearchViewModel: ObservableObject {
         guard trimmed.count >= 2 else {
             // Below the 2-char floor: clear state instead of querying.
             results = []
+            answeredQuery = nil
             errorMessage = nil
             isLoading = false
             return

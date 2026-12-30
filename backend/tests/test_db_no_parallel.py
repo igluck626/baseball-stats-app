@@ -44,8 +44,9 @@ else:
             return [s.execute(text(f"SHOW {n}")).scalar() for n in names]
 
     os.environ.pop("PGOPTIONS", None)
-    par, = show("max_parallel_workers_per_gather")
+    par, jit = show("max_parallel_workers_per_gather", "jit")
     check("no PGOPTIONS: the engine's connections have parallel query off", par == "0", par)
+    check("  ...and JIT off (it compiled every small query for 165 ms)", jit == "off", jit)
 
     os.environ["PGOPTIONS"] = "-c default_transaction_read_only=on"
     par, ro = show("max_parallel_workers_per_gather", "default_transaction_read_only")

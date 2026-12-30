@@ -1530,7 +1530,13 @@ def players_heat(
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
     if tier is not None and tier not in ("hot", "cold"):
         raise HTTPException(status_code=400, detail="tier must be 'hot' or 'cold'")
-    return data_service.get_heat_leaders(tier=tier, limit=limit)
+    # The ratings change once a night; five minutes, like the other lists.
+    key = f"heat:{tier}:{limit}"
+    cached = _cache.get(key)
+    if cached is None:
+        cached = data_service.get_heat_leaders(tier=tier, limit=limit)
+        _cache.set(key, cached, ttl_seconds=300)
+    return cached
 
 
 @app.get("/players/by-mlb-id/{mlb_id}")

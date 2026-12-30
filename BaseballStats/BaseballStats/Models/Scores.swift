@@ -83,6 +83,16 @@ struct Game: Codable, Identifiable, Hashable {
         return Calendar(identifier: .gregorian).component(.year, from: d)
     }
 
+    /// "Oct 31, 2026": the day the game is filed under, US Eastern like the schedule. One of our historical
+    /// games carries its calendar day as midnight UTC, which is the evening BEFORE in New York, so its day is
+    /// read as written.
+    var dayText: String? {
+        guard let start = startDate else { return nil }
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.timeZone = (isHistorical ? TimeZone(identifier: "UTC") : TimeZone(identifier: "America/New_York")) ?? .gmt
+        return start.formatted(style)
+    }
+
     /// Whether this game's BOX SCORE should be built from our Retrosheet
     /// tables rather than fetched from BDL.
     ///

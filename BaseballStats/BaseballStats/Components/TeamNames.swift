@@ -61,6 +61,16 @@ let mlbTeamFullName: [String: String] = [
     "MON": "Montreal Expos",
     "BRO": "Brooklyn Dodgers",
     "WS1": "Washington Senators",
+    "WS2": "Washington Senators",
+    // Clubs that moved: what a retired player's main club can be (Hank Aaron's is Milwaukee's Braves).
+    "MLN": "Milwaukee Braves",
+    "ML1": "Milwaukee Braves",
+    "BSN": "Boston Braves",
+    "NY1": "New York Giants",
+    "PHA": "Philadelphia Athletics",
+    "KC1": "Kansas City Athletics",
+    "SLA": "St. Louis Browns",
+    "CAL": "California Angels",
 
     // Baseball-Reference codes that differ from Lahman
     "NYY": "New York Yankees",
@@ -120,6 +130,8 @@ private let mlbTeamAbbreviation: [String: String] = [
     "OAK": "ATH",   // 2025 rebrand: dropped Oakland, just "Athletics"
     "ANA": "LAA",   // 1997-2004 Anaheim era → current LA Angels
     "FLO": "MIA",   // pre-2012 Florida Marlins → Miami
+    // Clubs that are gone: the same abbreviations the server prints on old games (`_RETRO_DISPLAY_ABBR`).
+    "NY1": "NYG", "SLA": "SLB", "WS1": "WSH", "WS2": "WSH", "CL4": "CLV", "LS3": "LOU", "ML1": "MLN",
 ]
 
 /// Compact 3-letter team code suitable for narrow contexts (leaderboard

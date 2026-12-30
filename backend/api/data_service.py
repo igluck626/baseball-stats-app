@@ -593,6 +593,70 @@ def _latest_team_info(
     return team, _resolve_team_code(team, latest.league), latest_year
 
 
+# Codes that are one franchise under another name or city, so a man's games with it add up.
+_FRANCHISE = {
+    "BSN": "ATL", "MLN": "ATL", "ML1": "ATL", "NY1": "SFN", "BRO": "LAN", "WS1": "MIN", "WS2": "TEX",
+    "SLA": "BAL", "PHA": "OAK", "KC1": "OAK", "ATH": "OAK", "MON": "WAS", "CAL": "LAA", "ANA": "LAA",
+    "FLO": "MIA", "SE1": "MIL", "ML4": "MIL",
+}
+
+
+def _main_clubs(db, player_ids, *, league: Optional[str] = None) -> dict[int, str]:
+    """{player_id: club code} of the club each player played the most games for (Isaac, 2026-12-29: what a RETIRED
+    player is labelled with; his last club put Babe Ruth on the Boston Braves and Willie Mays on the Mets).
+
+    A franchise that moved counts as one club (New York and San Francisco Giants), shown under the code he played
+    most of those games for. A traded season is split by its per-club rows where we hold them, else it counts for the
+    club on the season row. A season's games are the larger of the batting and pitching rows' (each may count only its
+    own side). Ties go to the club he played for last. With `league`, only that league's seasons count."""
+    ids = sorted({int(p) for p in player_ids})
+    if not ids:
+        return {}
+    import club_boards
+    from database.models import PitcherSeasonStint as _PitStint, PlayerSeasonStint as _BatStint
+    games: dict[tuple, int] = {}                    # (player, year, club) -> games
+    for season, stint in ((_PlayerSeason, _BatStint), (_PitcherSeason, _PitStint)):
+        rows = db.query(season.player_id, season.year, season.team, season.league, season.G).filter(
+            season.player_id.in_(ids)).all()
+        split: dict[tuple, list] = {}
+        for pid, year, team, g in db.query(stint.player_id, stint.year, stint.team, stint.G).filter(
+                stint.player_id.in_(ids)).all():
+            split.setdefault((pid, year), []).append((team, g))
+        for pid, year, team, lg, g in rows:         # season rows decide which years count (hidden leagues are filtered there)
+            clubs = split.get((pid, year)) or []
+            if len(clubs) < 2:
+                clubs = [(_resolve_team_code(team, lg), g)]
+            for code, n in clubs:
+                if not code:
+                    continue
+                if league and (lg if len(clubs) == 1 else
+                               club_boards.club_league(club_boards._leagues(db), year, code)) != league:
+                    continue
+                key = (pid, year, code)
+                games[key] = max(games.get(key, 0), n or 0)
+    by_franchise: dict[int, dict] = {}
+    for (pid, year, code), n in games.items():
+        f = by_franchise.setdefault(pid, {}).setdefault(_FRANCHISE.get(code, code), {"g": 0, "last": 0, "codes": {}})
+        f["g"] += n
+        f["last"] = max(f["last"], year)
+        c = f["codes"].setdefault(code, [0, 0])
+        c[0] += n
+        c[1] = max(c[1], year)
+    out = {}
+    for pid, clubs in by_franchise.items():
+        best = max(clubs.values(), key=lambda f: (f["g"], f["last"]))
+        out[pid] = max(best["codes"].items(), key=lambda kv: tuple(kv[1]))[0]
+    return out
+
+
+def _shown_club(db, player_id: int, team: Optional[str], code: Optional[str], latest_season: Optional[int]) -> tuple:
+    """(current_team, team_code) to show for one player: his club, or his main club once retired."""
+    if latest_season is None or latest_season >= display_season():
+        return team, code
+    main = _main_clubs(db, [player_id]).get(player_id)
+    return (main, main) if main else (team, code)
+
+
 # Position values that mark a batter row as a "phantom" — i.e. the player
 # isn't really a hitter, the row just exists because a pure pitcher took a
 # plate appearance. A genuine hitter/two-way player carries a real fielding
@@ -747,6 +811,10 @@ def search_player(name: str) -> list[dict]:
                 "is_pitcher":      is_pitcher,
                 **_bio_dict(row, db),
             }
+        # A retired player is shown with his main club, not his last.
+        retired = [pid for pid in order if (out[pid]["latest_season"] or display_season()) < display_season()]
+        for pid, code in _main_clubs(db, retired).items():
+            out[pid]["current_team"] = out[pid]["team_code"] = code
 
     return [out[pid] for pid in order]
 
@@ -791,6 +859,7 @@ def get_player_by_bdl_id(bdl_id: int) -> Optional[dict]:
             team_display, team_code, latest_season = _latest_team_info(
                 db, row.player_id, pitcher=is_pitcher
             )
+            team_display, team_code = _shown_club(db, row.player_id, team_display, team_code, latest_season)
             return {
                 "player_id":       row.player_id,
                 "name":            row.name,
@@ -829,6 +898,7 @@ def get_player_by_id(player_id: int) -> Optional[dict]:
         team_display, team_code, latest_season = _latest_team_info(
             db, row.player_id, pitcher=is_pitcher
         )
+        team_display, team_code = _shown_club(db, row.player_id, team_display, team_code, latest_season)
         return {
             "player_id":       row.player_id,
             "name":            row.name,
@@ -7942,10 +8012,16 @@ def _leaderboard_career(
         valued.sort(key=lambda rv: rv[1], reverse=reverse)
         top = valued[:limit]
 
-        # Build the leader rows + "most recent team" labels. We do one
-        # extra query per top-25 row to grab the player's last-season
-        # team — bounded fan-out, negligible cost vs. the aggregate
-        # scan above.
+        # Build the leader rows. The team label: an active player's latest club; a retired player's main club,
+        # the one he played the most games for (`_main_clubs`; in that league, on a league board). A team board
+        # keeps the latest club inside the filter, which is the team itself.
+        last_years: dict[int, int] = {}
+        for t in (_PlayerSeason, _PitcherSeason):
+            for pid, y in (db.query(t.player_id, func.max(t.year))
+                           .filter(t.player_id.in_([r.player_id for r, _ in top])).group_by(t.player_id)):
+                last_years[pid] = max(y or 0, last_years.get(pid, 0))
+        main = {} if team else _main_clubs(
+            db, [pid for pid, y in last_years.items() if y < display_season()], league=league)
         leaders = []
         for rank, (agg_row, value) in enumerate(top, start=1):
             player_row = _resolve_player_row(db, agg_row.player_id, is_batter)
@@ -7955,6 +8031,8 @@ def _leaderboard_career(
                 db, agg_row.player_id, agg_row.last_year, is_batter,
             ))
             team_code = _resolve_team_code(last_team, last_team_league)
+            if agg_row.player_id in main:
+                last_team = team_code = main[agg_row.player_id]
             leaders.append({
                 "rank":   rank,
                 "value":  value,

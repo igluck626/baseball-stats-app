@@ -40,7 +40,7 @@ struct TeamPageView: View {
             let tint = TeamColors.color(for: entry.lahmanCode) ?? .accentColor
             ZStack {
                 TeamPageBackground(tint: tint)
-                if vm.isLoading && !vm.didLoad {
+                if !vm.didLoad {
                     ProgressView()
                 } else {
                     TeamPageLayout(entry: entry, vm: vm, path: context.path,

@@ -218,6 +218,15 @@ final class LeaderboardsViewModel: ObservableObject {
     @Published var entries: [LeaderboardEntry] = []
     @Published var isLoading = false
     @Published var isLoadingMore = false
+    /// A filter changed and its board hasn't come back: the rows on screen answer the OLD choice, so the
+    /// view fades them instead of passing them off as the new board.
+    @Published private(set) var isReplacing = false
+    /// What the rows on screen are of. The view formats them by this, not by the picker, which is already
+    /// on the next stat (a 9.1 WAR read "9" while the home-run board loaded).
+    @Published private(set) var shownStat = LeaderboardsViewModel.defaultBattingStat
+    @Published private(set) var shownMode: Mode = .season
+    /// A change is waiting out its debounce: a load that finishes now is for the choice before it.
+    private var commitPending = false
     @Published var error: String?
     /// True while a year-range debounce is in flight (the user is
     /// actively dragging the slider, or just released within the
@@ -315,6 +324,8 @@ final class LeaderboardsViewModel: ObservableObject {
     /// out of `Task.sleep`; the catch swallows it because a newer
     /// scheduled commit is on the way.
     private func scheduleCommit(after nanos: UInt64) {
+        commitPending = true
+        isReplacing = true
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
             do {
@@ -340,6 +351,7 @@ final class LeaderboardsViewModel: ObservableObject {
         committedYearFrom = selectedYearFrom
         committedYearTo   = selectedYearTo
         isRangeAdjusting  = false
+        commitPending     = false
         commitToken &+= 1
     }
 
@@ -380,6 +392,7 @@ final class LeaderboardsViewModel: ObservableObject {
     /// pagination instead of the big center spinner.
     func load(keepsRows: Bool = false) async {
         let token = commitToken
+        let (stat, mode) = (selectedStat, selectedMode)
         let loadingMore = displayedLimit > Self.initialLimit
         if loadingMore {
             isLoadingMore = true
@@ -399,7 +412,7 @@ final class LeaderboardsViewModel: ObservableObject {
                 && (committedYearFrom != Self.yearRangeBounds.lowerBound
                     || committedYearTo   != Self.yearRangeBounds.upperBound)
             let response = try await api.getLeaderboard(
-                stat:       selectedStat,
+                stat:       stat,
                 year:       selectedMode.usesYear ? selectedYear : nil,
                 playerType: playerKind.rawValue,
                 mode:       selectedMode.rawValue,
@@ -412,16 +425,25 @@ final class LeaderboardsViewModel: ObservableObject {
             // A load replaced by a newer one (`.task(id:)` cancels it) publishes nothing — its "cancelled" error
             // used to flash "Couldn't load" until the new answer came (pre-release audit, 2026-12-01).
             guard !Task.isCancelled, token == commitToken else { return }
+            // Finished inside the next change's debounce: rows for the choice before it. The next load brings the board.
+            guard !commitPending else { return finishLoading() }
             entries = Self.dedupe(response?.leaders ?? [])
+            (shownStat, shownMode) = (stat, mode)
         } catch {
             guard !Task.isCancelled, token == commitToken else { return }
+            guard !commitPending else { return finishLoading() }
             if !keepsRows || entries.isEmpty {
                 self.error = error.localizedDescription
                 entries = []
             }
         }
+        finishLoading()
+    }
+
+    private func finishLoading() {
         isLoading = false
         isLoadingMore = false
+        if !commitPending { isReplacing = false }
     }
 
     /// Pull to refresh. Runs in its own task, so the pull ending early can't

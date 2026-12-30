@@ -211,6 +211,7 @@ final class HomeViewModel: ObservableObject {
             teamHistory = []; teamPostseason = []; teamAwards = []; news = []; newsAnswered = false
             endedLocally = []
             rosterPhase = .pending; historyPhase = .pending; awardsPhase = .pending
+            didLoad = false      // the new club opens whole, like the first one
         }
         shownTeamId = bdlTeamId
     }
@@ -232,6 +233,7 @@ final class HomeViewModel: ObservableObject {
 
         let likelySeason = Self.recordSeason(calendarYear: year, games: [], current: CurrentSeason.year)
         async let likelyStandings: [BDLStandingsEntry]? = try? bdl.getStandings(season: likelySeason)
+        async let likelyForm = (try? await api.getStandings(year: likelySeason)) ?? nil
 
         let dates: [String] = (-5...5).compactMap { offset in
             cal.date(byAdding: .day, value: offset, to: today)
@@ -277,10 +279,10 @@ final class HomeViewModel: ObservableObject {
         // A quiet tick that fetched nothing is a failed tick, not an empty
         // schedule — keep what is on screen. A user-initiated load still
         // assigns, because for them an empty result is a real answer.
-        if quiet && sorted.isEmpty {
-            isLoading = false
-            return
-        }
+        // ⚠️ `isLoading` is the FIRST load's, not this tick's: clearing it here
+        // uncovered Home half-loaded all winter, and the L10 and streak pills
+        // then pushed the card down.
+        if quiet && sorted.isEmpty { return }
         let finals = sorted.filter { $0.phase == .final }
         let liveOrPreview = sorted.filter { $0.phase != .final }
         // The last game in the five-day window, else the season's last — so an
@@ -327,7 +329,10 @@ final class HomeViewModel: ObservableObject {
         let favLahmanCode = bdlToLahmanTeamId[bdlTeamId]
         var standingsRows: [TeamStanding] = []
         if let lahmanCode = favLahmanCode {
-            let fetchedStandings = (try? await api.getStandings(year: recordSeason)) ?? nil
+            var fetchedStandings = await likelyForm
+            if recordSeason != likelySeason {
+                fetchedStandings = (try? await api.getStandings(year: recordSeason)) ?? nil
+            }
             guard isShowing(bdlTeamId) else { return }
             if let resp = fetchedStandings {
                 standingsLastUpdated = resp.last_updated

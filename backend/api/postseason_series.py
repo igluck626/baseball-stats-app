@@ -229,8 +229,10 @@ def build_series(games: list[dict], standings: list[dict], season: int) -> list[
                 elimination = [t for t in (t1, t2) if any(o != t for o in clinch)] if clinch else []
             label = f"{name} · Game {n}" if name else f"Game {n}"
             if final:
-                line = series_text(wins, best_of)
-                status_text = line
+                # Round and game, then the result, like a past year's line
+                # (`_historical_series_line`): "World Series · Game 5 · MIL wins 4-1".
+                status_text = series_text(wins, best_of)
+                line = f"{label} · {status_text}" if status_text else label
             elif if_necessary:
                 line = f"{label} (if necessary)"
                 status_text = None

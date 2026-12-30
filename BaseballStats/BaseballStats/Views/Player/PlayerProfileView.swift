@@ -184,6 +184,7 @@ struct PlayerProfileScreen: View {
     /// nudge its opacity up in dark mode (the tint reads weaker
     /// against the system dark background otherwise).
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     // Default to every togglable column on. Users opt out of stats
     // they don't care about; nothing is hidden behind a setting they
@@ -249,11 +250,22 @@ struct PlayerProfileScreen: View {
                     VStack(spacing: 0) {
                         header.id("top")
                         VStack(spacing: 16) {
-                            if showsRoleSelector {
-                                roleSelector
+                            // The tabs wait with the cards: they sit under the awards
+                            // row and the role picker, and moved as a finger reached them.
+                            if viewModel.isOpen {
+                                if showsRoleSelector {
+                                    roleSelector
+                                }
+                                tabSelector
+                                tabContent
+                            } else {
+                                loadingCard
                             }
-                            tabSelector
-                            tabContent
+                        }
+                        // The Overview's rank lines, asked for with everything else.
+                        .task(id: selectedTab == .overview ? (showingBatting ? "bat" : "pit") : "") {
+                            guard selectedTab == .overview else { return }
+                            await (showingBatting ? battingRanksVM : pitchingRanksVM).load()
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
@@ -617,7 +629,7 @@ struct PlayerProfileScreen: View {
                 // needed. Lives below the bio so the right column of
                 // the header reads top-down as identity → bio →
                 // trophies.
-                if let counts = viewModel.awards?.headline_awards,
+                if viewModel.isOpen, let counts = viewModel.awards?.headline_awards,
                    counts.values.contains(where: { $0 > 0 }) {
                     HeaderAwardsWrap(counts: counts)
                         .padding(.top, 6)
@@ -908,10 +920,6 @@ struct PlayerProfileScreen: View {
             }
             battingCareerCard
         }
-        // Kick off rank fetching as soon as the Overview tab appears,
-        // in parallel with the current-season stats load. The grid
-        // cell falls back to "—" / blank while the load is in flight.
-        .task { await battingRanksVM.load() }
     }
 
     @ViewBuilder
@@ -957,7 +965,6 @@ struct PlayerProfileScreen: View {
             }
             pitchingCareerCard
         }
-        .task { await pitchingRanksVM.load() }
     }
 
     /// Current calendar year — the only regular season Overview surfaces.
@@ -1091,7 +1098,7 @@ struct PlayerProfileScreen: View {
                     .init(label: "G",   value: formatCount(effective.G),   rank: .unrankable),
                     .init(label: "PA",  value: formatCount(effective.PA),  rank: .unrankable),
                 ],
-                warLine: WARLine(parts: nil, showInfo: true)
+                showsWARInfo: true
             )
         } else if let error = viewModel.error {
             errorCard(error)
@@ -1149,7 +1156,7 @@ struct PlayerProfileScreen: View {
                     .init(label: "SO",   value: formatCount(effective.SO),                             rank: rankableSlot("SO", ranks)),
                     .init(label: "BB",   value: formatCount(effective.BB),                             rank: .unrankable),
                 ],
-                warLine: WARLine(parts: nil, showInfo: true)
+                showsWARInfo: true
             )
         } else if let error = viewModel.error {
             errorCard(error)
@@ -1283,8 +1290,7 @@ struct PlayerProfileScreen: View {
     private func statsGridCard(
         title: String,
         subtitle: String?,
-        items: [(String, String)],
-        warLine: WARLine? = nil
+        items: [(String, String)]
     ) -> some View {
         VStack(spacing: 10) {
             gridHeader(title: title, subtitle: subtitle)
@@ -1292,27 +1298,9 @@ struct PlayerProfileScreen: View {
                 statsLegacyRow(Array(items.prefix(5)))
                 statsLegacyRow(Array(items.dropFirst(5).prefix(5)))
             }
-            if let warLine { warFooter(warLine) }
         }
         .modifier(GridCardChrome())
     }
-
-    /// Under a season / career grid: our WAR's Offense · Defense split (hitters; one Text with " · " so it wraps
-    /// whole at accessibility sizes) and the ⓘ that opens "How we calculate WAR".
-    private func warFooter(_ line: WARLine) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let parts = line.parts {
-                Text(parts)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("WAR: \(parts)")
-                    .accessibilityIdentifier("warParts")
-            }
-            Spacer(minLength: 0)
-            if line.showInfo { WARInfoButton() }
-        }
-    }
-
 
     /// Current-season card: title (+ subtitle) + 5×2 grid of three-line
     /// stat blocks (value / label / rank). Caller passes exactly 10
@@ -1326,32 +1314,41 @@ struct PlayerProfileScreen: View {
         subtitle: String?,
         liveBadge: Bool = false,
         items: [StatItem],
-        warLine: WARLine? = nil
+        showsWARInfo: Bool = false
     ) -> some View {
         VStack(spacing: 10) {
-            gridHeader(title: title, subtitle: subtitle, liveBadge: liveBadge)
+            gridHeader(title: title, subtitle: subtitle, liveBadge: liveBadge, showsWARInfo: showsWARInfo)
             VStack(spacing: 8) {
                 statsRankedRow(Array(items.prefix(5)))
                 statsRankedRow(Array(items.dropFirst(5).prefix(5)))
             }
-            if let warLine { warFooter(warLine) }
         }
         .modifier(GridCardChrome())
     }
 
-    private func gridHeader(title: String, subtitle: String?, liveBadge: Bool = false) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            if liveBadge {
-                LiveBadge()
+    private func gridHeader(title: String, subtitle: String?, liveBadge: Bool = false,
+                            showsWARInfo: Bool = false) -> some View {
+        // Side by side; at the accessibility sizes the club goes under the title, rather than the two
+        // breaking words ("Dodg-ers") to fit one line.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 8) {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                // "How we calculate WAR", in the title's line: on its own row it left an empty strip under the grid.
+                if showsWARInfo { WARInfoButton() }
+                if liveBadge {
+                    LiveBadge()
+                }
             }
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
             if let subtitle {
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func statsLegacyRow(_ items: [(String, String)]) -> some View {
@@ -1562,7 +1559,7 @@ struct PlayerProfileScreen: View {
                 Text("Compare")
                     .font(.caption.weight(.semibold))
             }
-            .foregroundStyle(selectionTint)
+            .foregroundStyle(selectionTint.readableTeamText(dark: colorScheme == .dark))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(Capsule().fill(selectionTint.opacity(0.15)))
@@ -1931,7 +1928,9 @@ private struct StatBlock: View {
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                // Five to a row: at the largest text sizes ".192" needs about half its size to fit whole.
+                .minimumScaleFactor(0.4)
+                .padding(.horizontal, 4)      // or "135" and "618" read as one number there
             Text(label)
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.secondary)
@@ -2434,6 +2433,7 @@ private struct CareerAwardChipsCell: View {
 /// the team-color header gradient carries through.
 private struct HeaderAwardsWrap: View {
     let counts: [String: Int]
+    @ScaledMetric(relativeTo: .caption2) private var lineHeight: CGFloat = 16
 
     /// Icon choices map to SF Symbols available in the current SDK.
     /// MVP gets `medal.fill` (distinct from CY's trophy). GG uses
@@ -2478,9 +2478,9 @@ private struct HeaderAwardsWrap: View {
                 .lineLimit(1)
         }
         .foregroundStyle(.secondary)
-        // Fixed line height so the FlowLayout's row metric stays
-        // stable regardless of how many badges land on a given row.
-        .frame(height: 16)
+        // One line height for every badge, so rows are even; it grows with the text (a
+        // fixed 16 pt printed the rows over each other at the largest sizes).
+        .frame(height: lineHeight)
     }
 }
 
@@ -4512,12 +4512,6 @@ private let countFormatter: NumberFormatter = {
     f.numberStyle = .decimal
     return f
 }()
-
-/// The line under a stats grid about WAR: the Offense · Defense text (nil = none) and whether to show the ⓘ.
-private struct WARLine {
-    let parts: String?
-    let showInfo: Bool
-}
 
 private func formatWAR(_ value: Double?) -> String {
     guard let value else { return "—" }

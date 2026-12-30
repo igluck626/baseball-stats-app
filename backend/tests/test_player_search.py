@@ -39,7 +39,7 @@ import data_service as ds  # noqa: E402
 
 eng = connection._engine
 Base.metadata.create_all(eng, tables=[t.__table__ for t in (Player, Pitcher, PlayerSeason, PitcherSeason, WarSeason)]
-                         + [Base.metadata.tables[n] for n in ('player_hof',)])
+                         + [Base.metadata.tables[n] for n in ('player_hof', 'player_season_stints', 'pitcher_season_stints')])
 BATTERS = [(1, "Joe Oldtimer", 1890), (2, "Connor Joe", 2026), (3, "Bojo Middle", 2026), (4, "Ken Griffey", 1999),
            (30, "Ronald Acuña", 2026), (31, "J. D. Martinez", 2024), (32, "Jose Ramirez", 2020), (33, "Tyler O'Neill", 2026),
            (34, "Hyun Jin Ryu", 2023), (35, "CC Sabathia", 2019), (36, "Pete Crow-Armstrong", 2026),

@@ -223,6 +223,10 @@ final class PlayerViewModel: ObservableObject {
     @Published var isLoadingCareerPitching = false
     @Published var isLoadingAwards = false
     @Published var error: String?
+    /// The page's pieces have come back, or `openingLimit` is up. Until then the cards wait together: the
+    /// awards row and the postseason cards used to land one by one and push down what was being read.
+    @Published private(set) var isOpen = false
+    private static let openingLimit: Duration = .seconds(2)
 
     /// Year → per-season awards block. Lazy-built; rebuilds whenever
     /// `awards` is republished (the parallel fetch only publishes
@@ -385,6 +389,10 @@ final class PlayerViewModel: ObservableObject {
     /// no blocking) so the initial profile render stays fast.
     func loadData() async {
         error = nil
+        let opening = Task { [weak self] in
+            try? await Task.sleep(for: Self.openingLimit)
+            if !Task.isCancelled { self?.isOpen = true }
+        }
 
         async let currentBattingDone:  Void = loadCurrentBatting()
         async let careerBattingDone:   Void = loadCareerBatting()
@@ -400,6 +408,8 @@ final class PlayerViewModel: ObservableObject {
             currentPitchingDone, careerPitchingDone, seasonTeamsDone,
             awardsDone, postseasonDone, hotColdDone
         )
+        opening.cancel()
+        isOpen = true
 
         // Background task — never awaited from `loadData`'s caller so
         // a slow/failed MLB Stats API call can't block UI updates.

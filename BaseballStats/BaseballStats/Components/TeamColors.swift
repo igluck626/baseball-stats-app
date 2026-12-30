@@ -102,6 +102,15 @@ enum TeamColors {
         "FLO": "#00A3E0",   // Marlins, pre-2012 rename
         "MON": "#8B0000",   // Expos → Nationals lineage
         "ATH": "#003831",   // Athletics shorthand
+        // Clubs that moved, in the colour of the club they became.
+        "MLN": "#8B0000", "ML1": "#8B0000", "BSN": "#8B0000",   // Braves
+        "NY1": "#FD5A1E",   // New York Giants
+        "BRO": "#005A9C",   // Brooklyn Dodgers
+        "PHA": "#003831", "KC1": "#003831",                     // Athletics
+        "SLA": "#DF4601",   // St. Louis Browns → Orioles
+        "WS1": "#D31145",   // Senators → Twins
+        "WS2": "#003278",   // Senators → Rangers
+        "CAL": "#8B0000",   // California Angels
     ]
 }
 

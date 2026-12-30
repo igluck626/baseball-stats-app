@@ -122,7 +122,7 @@ struct HomeView: View {
     private var content: some View {
         if store.bdlTeamId == nil {
             TeamPickerView()
-        } else if vm.isLoading && !vm.didLoad {
+        } else if !vm.didLoad {
             loadingSkeleton
         } else if let bdlId = store.bdlTeamId,
                   let entry = MLBTeamCatalog.entry(forBDLId: bdlId) {
@@ -457,14 +457,18 @@ struct TeamPageLifecycle: ViewModifier {
             .task(id: bdlTeamId) {
                 guard let bdlId = bdlTeamId else { return }
                 if !reloadsOnReturn && vm.didLoad { return }
-                // News sits near the top of the page, so it doesn't wait its turn.
+                // Together, not in turn: one after another, the lower cards
+                // were still arriving seconds after the page opened.
                 async let news: Void = vm.loadAllNews(bdlTeamId: bdlId)
+                async let leaders: Void = vm.loadTeamLeaders(bdlTeamId: bdlId)
+                async let history: Void = vm.loadTeamHistory(bdlTeamId: bdlId)
+                // The roster and the injury list are one response (`teamRoster`).
+                async let roster: Void = {
+                    await vm.loadInjuries(bdlTeamId: bdlId)
+                    await vm.loadRoster(bdlTeamId: bdlId)
+                }()
                 await vm.load(bdlTeamId: bdlId)
-                await vm.loadInjuries(bdlTeamId: bdlId)
-                await vm.loadTeamLeaders(bdlTeamId: bdlId)
-                await vm.loadRoster(bdlTeamId: bdlId)
-                await vm.loadTeamHistory(bdlTeamId: bdlId)
-                await news
+                _ = await (news, leaders, history, roster)
             }
             // Hold the SHARED LiveGameStore list loop while the tab is visible,
             // gated by shouldPoll(owningTab). Refcounted by `listSubscriberID`

@@ -61,18 +61,18 @@ check("2025 World Series is 7 games, numbered 1-7 in start order",
       [g["game_number"] for g in ws["games"]] == [1, 2, 3, 4, 5, 6, 7]
       and [g["date"] for g in ws["games"]] == sorted(g["date"] for g in ws["games"]))
 check("  ...round 'World Series', best of 7", ws["round_name"] == "World Series" and ws["best_of"] == 7)
-check("  ...Game 7 line is 'LAD wins 4-3'", ws["games"][-1]["line"] == "LAD wins 4-3", ws["games"][-1]["line"])
-check("  ...Game 6 line is 'Series tied 3-3'", ws["games"][5]["line"] == "Series tied 3-3", ws["games"][5]["line"])
+check("  ...Game 7 line is 'World Series · Game 7 · LAD wins 4-3'", ws["games"][-1]["line"] == "World Series · Game 7 · LAD wins 4-3", ws["games"][-1]["line"])
+check("  ...Game 6 line is 'World Series · Game 6 · Series tied 3-3'", ws["games"][5]["line"] == "World Series · Game 6 · Series tied 3-3", ws["games"][5]["line"])
 
 wc = find(s25, "CIN", "LAD")
 check("2025 NL Wild Card LAD-CIN is a 2-0 sweep, over after Game 2",
       len(wc["games"]) == 2 and wc["wins"] == {"CIN": 0, "LAD": 2} and wc["is_over"] and wc["winner"] == "LAD")
 check("  ...Game 1 'LAD leads 1-0', Game 2 'LAD wins 2-0'",
-      [g["line"] for g in wc["games"]] == ["LAD leads 1-0", "LAD wins 2-0"], [g["line"] for g in wc["games"]])
+      [g["line"] for g in wc["games"]] == ["NL Wild Card · Game 1 · LAD leads 1-0", "NL Wild Card · Game 2 · LAD wins 2-0"], [g["line"] for g in wc["games"]])
 check("  ...round name 'NL Wild Card', best of 3", wc["round_name"] == "NL Wild Card" and wc["best_of"] == 3)
 
 nlcs = find(s25, "LAD", "MIL")
-check("2025 NLCS 4-0 sweep: 'LAD wins 4-0'", nlcs["games"][-1]["line"] == "LAD wins 4-0" and nlcs["round_name"] == "NLCS")
+check("2025 NLCS 4-0 sweep: 'LAD wins 4-0'", nlcs["games"][-1]["line"] == "NLCS · Game 4 · LAD wins 4-0" and nlcs["round_name"] == "NLCS")
 
 # ── 3. pre-game and live lines, clinch and elimination flags ─────────────────
 print("pre-game / live lines and flags")
@@ -94,7 +94,7 @@ def with_game2_pending(year, a, b):
 
 pre = with_game2_pending(2025, "CIN", "LAD")
 g1, g2 = pre["games"]
-check("Game 1 (final) line 'LAD leads 1-0'", g1["line"] == "LAD leads 1-0", g1["line"])
+check("Game 1 (final) line has round and game; series_status stays 'LAD leads 1-0'", g1["line"] == "NL Wild Card · Game 1 · LAD leads 1-0" and g1["series_status"] == "LAD leads 1-0", g1["line"])
 check("Game 2 pre-game line 'NL Wild Card · Game 2 · LAD leads 1-0'",
       g2["line"] == "NL Wild Card · Game 2 · LAD leads 1-0", g2["line"])
 check("  ...LAD can clinch, CIN faces elimination",
@@ -113,7 +113,7 @@ check("  ...no clinch or elimination flags", not s["games"][0]["can_clinch"] and
 
 g3 = find(series_for(2025), "CLE", "DET")["games"][2]
 check("CLE-DET Game 3 (1-1 entering) was a winner-advances game in the final data",
-      find(series_for(2025), "CLE", "DET")["games"][1]["line"] == "Series tied 1-1")
+      find(series_for(2025), "CLE", "DET")["games"][1]["line"] == "AL Wild Card · Game 2 · Series tied 1-1")
 live = copy.deepcopy(FIX["2025"])
 g3src = next(g for g in live["games"] if g["id"] == g3["game_id"])
 g3src["status"] = "STATUS_IN_PROGRESS"
@@ -147,7 +147,7 @@ check("AL first-round pairs not {3,6}/{4,5}: every AL round label hidden",
       all(x["round"] is None and x["round_name"] is None and x["best_of"] is None for x in al))
 check("  ...but the AL series scores still show",
       find(s, "CLE", "DET")["wins"] == {"CLE": 1, "DET": 2}
-      and find(s, "CLE", "DET")["games"][-1]["line"] == "DET leads 2-1")
+      and find(s, "CLE", "DET")["games"][-1]["line"] == "Game 3 · DET leads 2-1")
 check("  ...a series with no best-of never claims 'wins'",
       all("wins" not in (g["line"] or "") for x in al for g in x["games"]))
 check("  ...the World Series is hidden too (it needs both leagues)", find(s, "LAD", "TOR")["round"] is None)
@@ -204,7 +204,7 @@ check("at 1-1 Game 3 is no longer 'if necessary', and is a winner-advances game"
 sweep = play(P26, {"ATL", "PHI"}, ["ATL", "ATL"])
 check("after a 2-0 sweep the listed Game 3 is dropped, and the series reads 'ATL wins 2-0'",
       len(sweep["games"]) == 2 and sweep["is_over"] and sweep["winner"] == "ATL"
-      and sweep["games"][-1]["line"] == "ATL wins 2-0", [g["line"] for g in sweep["games"]])
+      and sweep["games"][-1]["line"] == "NL Wild Card · Game 2 · ATL wins 2-0", [g["line"] for g in sweep["games"]])
 one = play(P26, {"ATL", "PHI"}, ["PHI"])
 check("after Game 1 the Game 2 pre-game line carries the series state",
       one["games"][1]["line"] == "NL Wild Card · Game 2 · PHI leads 1-0"

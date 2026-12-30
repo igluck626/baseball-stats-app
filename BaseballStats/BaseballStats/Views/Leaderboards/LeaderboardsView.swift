@@ -423,6 +423,10 @@ struct LeaderboardsView: View {
             // even though it's just an in-flight request the user
             // is about to supersede anyway.
             errorState(error)
+        } else if viewModel.isReplacing && viewModel.entries.isEmpty {
+            ProgressView()
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if viewModel.entries.isEmpty,
                   !viewModel.isRangeAdjusting {
             emptyState
@@ -440,7 +444,9 @@ struct LeaderboardsView: View {
                     NavigationLink(value: entry.player) { EmptyView() }
                         .opacity(0)
                     LeaderboardRow(entry: entry, format: rowFormat, showHeat: showHeat,
-                                   statName: LeaderboardsViewModel.displayName(viewModel.selectedStat))
+                                   // A season board's year is in the toolbar; only All-Time rows need their own.
+                                   showsYear: viewModel.shownMode != .season,
+                                   statName: LeaderboardsViewModel.displayName(viewModel.shownStat))
                 }
                 // Reclaims the vertical half of `.insetGrouped`'s default row
                 // inset: 6 rows fit before, 8 after, with the row itself
@@ -463,6 +469,14 @@ struct LeaderboardsView: View {
         .scrollContentBackground(.hidden)
         .refreshable { await viewModel.refresh() }
         .readableListWidth()
+        // Rows of the last choice, while the new board loads.
+        .opacity(viewModel.isReplacing ? 0.3 : 1)
+        .allowsHitTesting(!viewModel.isReplacing)
+        .accessibilityHidden(viewModel.isReplacing)
+        .overlay {
+            if viewModel.isReplacing { ProgressView().controlSize(.large) }
+        }
+        .animation(.easeInOut(duration: 0.15), value: viewModel.isReplacing)
     }
 
     /// Footer row inside the inset-grouped card. A button styled to
@@ -530,7 +544,7 @@ struct LeaderboardsView: View {
     /// "7,356.0" — career WAR stays plain since it never crosses
     /// 999.
     private var rowFormat: LeaderboardRow.ValueFormat {
-        LeaderboardRow.valueFormat(for: viewModel.selectedStat)
+        LeaderboardRow.valueFormat(for: viewModel.shownStat)
     }
 
     /// The hot/cold form badge only makes sense on current-season data —
@@ -539,7 +553,7 @@ struct LeaderboardsView: View {
     /// gate it to Season mode on the current year; hide for past seasons,
     /// all-time, and career.
     private var showHeat: Bool {
-        viewModel.selectedMode == .season
+        viewModel.shownMode == .season
             && viewModel.selectedYear == LeaderboardsViewModel.currentYear
     }
 }

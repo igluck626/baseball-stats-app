@@ -51,7 +51,8 @@ if pgserver is None:
 srv = pgserver.get_server(tempfile.mkdtemp(prefix="war_source_"), cleanup_mode="stop")
 eng = create_engine(srv.get_uri())
 Base.metadata.create_all(eng, tables=[Player.__table__, Pitcher.__table__, PlayerSeason.__table__,
-                                      PitcherSeason.__table__, WarSeason.__table__])
+                                      PitcherSeason.__table__, WarSeason.__table__]
+                         + [Base.metadata.tables[n] for n in ("player_season_stints", "pitcher_season_stints")])
 NOW = datetime.datetime(2026, 11, 18)
 
 
