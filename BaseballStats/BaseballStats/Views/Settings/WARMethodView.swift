@@ -90,17 +90,32 @@ struct WARMethodView: View {
 
 /// The ⓘ next to WAR: opens "How we calculate WAR".
 struct WARInfoButton: View {
+    /// Set by a stack that keeps the page on its path (Leaders beside a player),
+    /// where a linked view would come with a Back button under the iPad's tabs.
+    @Environment(\.warMethodOnPath) private var onPath
+
     var body: some View {
-        NavigationLink {
-            WARMethodView()
-        } label: {
-            Image(systemName: "info.circle")
-                .imageScale(.medium)
-                .foregroundStyle(.secondary)
+        Group {
+            if onPath {
+                NavigationLink(value: WARMethodDestination()) { icon }
+            } else {
+                NavigationLink { WARMethodView() } label: { icon }
+            }
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle().inset(by: -12))      // a ~44pt tap target without growing the line it sits on
         .accessibilityLabel("How we calculate WAR")
         .accessibilityIdentifier("warInfoButton")
     }
+
+    private var icon: some View {
+        Image(systemName: "info.circle")
+            .imageScale(.medium)
+            .foregroundStyle(.secondary)
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether the enclosing stack opens "How we calculate WAR" by value.
+    @Entry var warMethodOnPath = false
 }

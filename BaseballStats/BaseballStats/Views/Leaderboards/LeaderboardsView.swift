@@ -43,6 +43,8 @@ struct LeaderboardsView: View {
     /// stat picker) stays pinned at the top regardless.
     @State private var showFilters = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// Hashable identifier for the `.task(id:)` modifier. The VM
     /// owns all the actual filter state and a `commitToken` that
@@ -65,32 +67,15 @@ struct LeaderboardsView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $leaders.path) {
-            ZStack {
-                backgroundGradient
-                content
-            }
-            .navigationTitle("Leaders")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .stackDestinations(BoxScoreContext(
-                path: $leaders.path,
-                owningTab: .leaders,
-                navigation: navigation,
-                liveStore: liveStore,
-            ))
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // Year picker only meaningful in season mode —
-                    // all-time / career take their scope from the whole
-                    // database. Hidden via the if rather than disabled
-                    // so the toolbar doesn't carry a stale-looking
-                    // greyed control.
-                    if viewModel.selectedMode.usesYear {
-                        yearMenu
-                    }
-                }
-            }
+        // A ZStack, not a Group: the modifiers below must outlive the switch
+        // between one page and two, or a fold would load the board again.
+        ZStack {
+            // Nothing until measured, so a wide window never flashes the one page.
+            if leaders.width == 0 { backgroundGradient } else { panes }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { leaders.width = $0 }
+        .onChange(of: leaders.path.isEmpty) { _, empty in
+            if empty { leaders.chosenPlayerId = nil }
         }
         // The window keeps this path across a resize or a fold (see SceneState).
         .scenePathPersistence(leaders, key: "leaders")
@@ -146,6 +131,146 @@ struct LeaderboardsView: View {
         }
     }
 
+    // MARK: - One page or two
+
+    private var twoPanes: Bool {
+        LeadersLayout.twoPanes(width: leaders.width,
+                               regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                               accessibilityText: dynamicTypeSize.isAccessibilitySize)
+    }
+
+    /// The same path either way, so a fold keeps the open player: on one page he
+    /// is pushed over the list, on two he is beside it.
+    private var stackContext: BoxScoreContext {
+        BoxScoreContext(
+            path: $leaders.path,
+            owningTab: .leaders,
+            navigation: navigation,
+            liveStore: liveStore,
+            listIsBeside: twoPanes,
+            drawsOwnBack: twoPanes && tabsFloat,
+            firstPlayerShown: { leaders.chosenPlayerId = $0.player_id }
+        )
+    }
+
+    /// An iPad floats its tabs over the middle of the window, on the row where a
+    /// navigation bar keeps its Back button.
+    private var tabsFloat: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// One stack for both layouts, with the list added beside it when there's room.
+    /// Swapping one stack for another as a Duo folds emptied the path now and then,
+    /// which closed the open player.
+    ///
+    /// A list and a stack in a row rather than a `NavigationSplitView`: opened by
+    /// switching tabs on an iPad (iOS 27), a split view keeps a blank strip under
+    /// the tabs until the window turns.
+    private var panes: some View {
+        HStack(spacing: 0) {
+            if twoPanes {
+                listPane
+                    .frame(width: LeadersLayout.listWidth(window: leaders.width))
+            }
+            NavigationStack(path: $leaders.path) {
+                Group {
+                    if !twoPanes {
+                        listScreen
+                    } else if let leader = viewModel.entries.first?.player {
+                        // Nobody chosen yet: whoever leads the board.
+                        PlayerProfileView(player: leader, boxScoreContext: stackContext)
+                            .id(leader.player_id)
+                    } else {
+                        backgroundGradient
+                    }
+                }
+                .leadersDestinations(stackContext)
+            }
+            .environment(\.warMethodOnPath, twoPanes)
+            .overlay(alignment: .topLeading) {
+                if twoPanes, tabsFloat, LeadersLayout.showsBack(depth: leaders.path.count,
+                                                                firstIsPlayer: leaders.chosenPlayerId != nil) {
+                    backButton
+                }
+            }
+        }
+        // Below the floating tabs, which covered the list's heading.
+        .safeAreaPadding(.top, twoPanes && tabsFloat ? LeadersLayout.floatingTabsHeight : 0)
+    }
+
+    private var backButton: some View {
+        Button {
+            if !leaders.path.isEmpty { leaders.path.removeLast() }
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.title3.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel("Back")
+        .padding(.leading, 12)
+        .padding(.top, 4)
+    }
+
+    /// The list beside a player, under its own heading. A navigation bar here
+    /// would set the list in from the unfolded Duo's tabs, a column away.
+    private var listPane: some View {
+        ZStack {
+            backgroundGradient
+            VStack(spacing: 0) {
+                Text("Leaders")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .overlay(alignment: .trailing) {
+                        if viewModel.selectedMode.usesYear {
+                            Menu { yearPicker } label: { MenuPillLabel(text: String(viewModel.selectedYear)) }
+                                .accessibilityLabel("Year, \(String(viewModel.selectedYear))")
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                content
+            }
+        }
+    }
+
+    private var listScreen: some View {
+        ZStack {
+            backgroundGradient
+            content
+        }
+        .navigationTitle("Leaders")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // Year picker only meaningful in season mode —
+                // all-time / career take their scope from the whole
+                // database. Hidden via the if rather than disabled
+                // so the toolbar doesn't carry a stale-looking
+                // greyed control.
+                if viewModel.selectedMode.usesYear {
+                    yearMenu
+                }
+            }
+        }
+    }
+
+    /// Two pages: shows a player beside the list, in place of whoever was there.
+    private func show(_ entry: LeaderboardEntry) {
+        var path = NavigationPath()
+        path.append(entry.player)
+        var swap = Transaction()
+        swap.disablesAnimations = true
+        withTransaction(swap) {
+            leaders.path = path
+            leaders.chosenEntryId = entry.id
+            leaders.chosenPlayerId = entry.player.player_id
+        }
+    }
+
     /// Consume the one-shot deeplink. Setting `playerKind` triggers
     /// the View's existing onChange handler, which calls
     /// `resetStatForCurrentKind()` and would otherwise overwrite our
@@ -188,14 +313,18 @@ struct LeaderboardsView: View {
     /// lack many of the columns (BB rules, sac flies) and would skew
     /// rate leaderboards unfairly — so 1900 is the floor.
     private var yearMenu: some View {
+        yearPicker
+            .pickerStyle(.menu)
+            .labelsHidden()
+    }
+
+    private var yearPicker: some View {
         let years = Array((1900...LeaderboardsViewModel.currentYear).reversed())
         return Picker("Year", selection: $viewModel.selectedYear) {
             ForEach(years, id: \.self) { year in
                 Text(String(year)).tag(year)
             }
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
     }
 
     // MARK: - Content
@@ -378,8 +507,9 @@ struct LeaderboardsView: View {
 
     /// Shown while WAR is the chosen stat: opens "How we calculate WAR" (the ⓘ approved for the WAR board).
     private var warMethodLink: some View {
-        NavigationLink {
-            WARMethodView()
+        // A value on the path, so on a wide window it opens in the player's pane.
+        Button {
+            leaders.path.append(WARMethodDestination())
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("How we calculate WAR")
@@ -439,17 +569,29 @@ struct LeaderboardsView: View {
 
     private var resultsList: some View {
         let shared = PlayerSearchResult.sharedNames(in: viewModel.entries.map(\.player))
+        let highlighted = twoPanes ? highlightedEntry : nil
         return List {
             ForEach(viewModel.entries) { entry in
-                ZStack {
-                    NavigationLink(value: entry.player) { EmptyView() }
-                        .opacity(0)
-                    LeaderboardRow(entry: entry, format: rowFormat, showHeat: showHeat,
-                                   // A season board's year is in the toolbar; only All-Time rows need their own.
-                                   showsYear: viewModel.shownMode != .season,
-                                   statName: LeaderboardsViewModel.displayName(viewModel.shownStat),
-                                   sharesName: entry.player.sharesName(in: shared))
+                let row = LeaderboardRow(entry: entry, format: rowFormat, showHeat: showHeat,
+                                         // A season board's year is in the toolbar; only All-Time rows need their own.
+                                         showsYear: viewModel.shownMode != .season,
+                                         statName: LeaderboardsViewModel.displayName(viewModel.shownStat),
+                                         sharesName: entry.player.sharesName(in: shared),
+                                         showsChevron: !twoPanes)
+                Group {
+                    if twoPanes {
+                        Button { show(entry) } label: { row.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(entry.id == highlighted ? .isSelected : [])
+                    } else {
+                        ZStack {
+                            NavigationLink(value: entry.player) { EmptyView() }
+                                .opacity(0)
+                            row
+                        }
+                    }
                 }
+                .listRowBackground(twoPanes ? rowBackground(highlighted: entry.id == highlighted) : nil)
                 // Reclaims the vertical half of `.insetGrouped`'s default row
                 // inset: 6 rows fit before, 8 after, with the row itself
                 // untouched at 56pt — no font, padding or line count changes.
@@ -465,6 +607,7 @@ struct LeaderboardsView: View {
             }
             if viewModel.canLoadMore {
                 showMoreRow
+                    .listRowBackground(twoPanes ? rowBackground(highlighted: false) : nil)
             }
         }
         .listStyle(.insetGrouped)
@@ -472,7 +615,8 @@ struct LeaderboardsView: View {
         .contentMargins(.top, 4, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .refreshable { await viewModel.refresh() }
-        .readableListWidth()
+        // Beside a player the list has no screen edge on its right to take a margin from.
+        .readableListWidth(narrowMargin: twoPanes ? 16 : nil)
         // Rows of the last choice, while the new board loads.
         .opacity(viewModel.isReplacing ? 0.3 : 1)
         .allowsHitTesting(!viewModel.isReplacing)
@@ -481,6 +625,23 @@ struct LeaderboardsView: View {
             if viewModel.isReplacing { ProgressView().controlSize(.large) }
         }
         .animation(.easeInOut(duration: 0.15), value: viewModel.isReplacing)
+    }
+
+    /// The row of the player beside the list. All-Time can list one player several
+    /// times: the row that was tapped, or else the first of them.
+    private var highlightedEntry: LeaderboardEntry.ID? {
+        let id = LeadersLayout.highlighted(chosen: leaders.chosenPlayerId, pathIsEmpty: leaders.path.isEmpty,
+                                           first: viewModel.entries.first?.player.player_id)
+        let rows = viewModel.entries.filter { $0.player.player_id == id }
+        return (rows.first { $0.id == leaders.chosenEntryId && !leaders.path.isEmpty } ?? rows.first)?.id
+    }
+
+    /// The one-page list's own card, with the open player's row tinted.
+    private func rowBackground(highlighted: Bool) -> some View {
+        ZStack {
+            Color(.secondarySystemGroupedBackground)
+            if highlighted { Color.accentColor.opacity(0.16) }
+        }
     }
 
     /// Footer row inside the inset-grouped card. A button styled to
@@ -559,6 +720,19 @@ struct LeaderboardsView: View {
     private var showHeat: Bool {
         viewModel.shownMode == .season
             && viewModel.selectedYear == LeaderboardsViewModel.currentYear
+    }
+}
+
+/// Pushes "How we calculate WAR" from Leaders. Codable, like every value on a saved path.
+struct WARMethodDestination: Hashable, Codable {}
+
+private extension View {
+    /// What the Leaders stack can push: the app's shared pages and the WAR one.
+    func leadersDestinations(_ context: BoxScoreContext) -> some View {
+        stackDestinations(context)
+            .navigationDestination(for: WARMethodDestination.self) { _ in
+                WARMethodView().navigationBarBackButtonHidden(context.drawsOwnBack)
+            }
     }
 }
 

@@ -81,7 +81,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Tabs")
                 } footer: {
-                    Text("Reorder the bottom tabs. The first tab is where the app opens.")
+                    Text("Reorder the tabs. The first tab is where the app opens.")
                 }
 
                 Section {

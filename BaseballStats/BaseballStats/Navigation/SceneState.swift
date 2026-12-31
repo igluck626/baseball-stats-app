@@ -82,6 +82,14 @@ final class LeadersSceneState: ScenePathOwner {
     @Published var path = NavigationPath()
     var restoredFromScene = false
     private(set) lazy var model = LeaderboardsViewModel()
+    /// The tab's measured width: one page or two (`LeadersLayout`). Kept here so a
+    /// rebuilt view opens in the right one.
+    @Published var width: CGFloat = 0
+    /// The player at the bottom of the path, which the wide layout's list
+    /// highlights. The path itself can't be read back; the page reports it.
+    @Published var chosenPlayerId: Int?
+    /// The row that was tapped, for a board that lists one player several times.
+    var chosenEntryId: LeaderboardEntry.ID?
 }
 
 /// The Standings stack, and its league and mode pickers — in memory only, like

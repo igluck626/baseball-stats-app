@@ -33,18 +33,22 @@ extension View {
     /// within the reading width — from the list's measured width, never the
     /// device. Narrower than the cap, the margins are the system's own (nil), so
     /// an upright phone is unchanged.
-    func readableListWidth(_ maxWidth: CGFloat = ReadableContentWidth.standard) -> some View {
-        modifier(ReadableListWidth(maxWidth: maxWidth))
+    /// `narrowMargin` replaces the system's own for a list that isn't against both
+    /// edges of the window.
+    func readableListWidth(_ maxWidth: CGFloat = ReadableContentWidth.standard,
+                           narrowMargin: CGFloat? = nil) -> some View {
+        modifier(ReadableListWidth(maxWidth: maxWidth, narrowMargin: narrowMargin))
     }
 }
 
 private struct ReadableListWidth: ViewModifier {
     let maxWidth: CGFloat
+    let narrowMargin: CGFloat?
     @State private var width: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .contentMargins(.horizontal, ReadableContentWidth.listMargin(width: width, maxWidth: maxWidth),
+            .contentMargins(.horizontal, ReadableContentWidth.listMargin(width: width, maxWidth: maxWidth) ?? narrowMargin,
                             for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }

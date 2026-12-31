@@ -215,6 +215,9 @@ struct SearchView: View {
             .padding(.top, 16)
             .padding(.bottom, 24)
             .readableContentWidth()
+            // The shelves run past the column to the page's edge, and no further:
+            // unfolded, a Duo keeps its tabs beside the page.
+            .clipped()
         }
         .scrollIndicators(.hidden)
     }
@@ -225,14 +228,10 @@ struct SearchView: View {
     /// reference features. One entry today: Award Voting.
     private var baseballHistorySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "trophy")
-                    .foregroundStyle(.tint)
-                Text("Baseball History")
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.horizontal, 16)
+            Text("Baseball History")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 16)
 
             awardVotingEntryCard
             playoffHistoryEntryCard

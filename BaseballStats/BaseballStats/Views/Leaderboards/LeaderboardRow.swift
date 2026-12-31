@@ -29,6 +29,8 @@ struct LeaderboardRow: View {
     var statName: String? = nil
     /// Someone else on the board has the same name, so the years go beside it.
     var sharesName: Bool = false
+    /// Off beside the player's page (a wide Leaders), where the row is highlighted instead.
+    var showsChevron: Bool = true
 
     enum ValueFormat {
         /// Counting stats — HR / H / R / RBI / SB / BB / SO / W / SV /
@@ -143,10 +145,13 @@ struct LeaderboardRow: View {
             .lineLimit(1)
     }
 
+    @ViewBuilder
     private var chevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
+        if showsChevron {
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
     }
 
     /// "Rank 1, Pete Crow-Armstrong, CHC, 9.1 WAR".

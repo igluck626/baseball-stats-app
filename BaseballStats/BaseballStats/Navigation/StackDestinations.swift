@@ -83,6 +83,15 @@ struct BoxScoreContext {
     /// a link to that team goes back to it instead of pushing a copy
     /// (`TeamLink`). nil everywhere else.
     var rootTeamId: Int? = nil
+    /// Leaders on a wide window: the list stays beside the stack, so the first
+    /// player on it needs no way back to a list that is already there.
+    var listIsBeside = false
+    /// ...and on an iPad, whose floating tabs would cover the system's Back
+    /// button, Leaders draws its own under them.
+    var drawsOwnBack = false
+    /// Told which player is first on the path, however he got there: a tap, a
+    /// fold, or a path restored with the scene.
+    var firstPlayerShown: ((PlayerSearchResult) -> Void)? = nil
 }
 
 // ⚠️ ONE STACK IS DELIBERATELY NOT COVERED: AskView. It is a
@@ -123,6 +132,15 @@ struct StackDestinations: ViewModifier {
                 // told it may push a box score by the same thing that
                 // registers where the box score goes.
                 PlayerProfileView(player: player, boxScoreContext: context)
+                    .id(player.player_id)       // replaced in place by the Leaders list
+                    .navigationBarBackButtonHidden(context.drawsOwnBack
+                                                   || (context.listIsBeside && context.path.wrappedValue.count == 1))
+                    // A player page has no title row for that Back button to sit in.
+                    .safeAreaPadding(.top, context.drawsOwnBack && context.path.wrappedValue.count > 1
+                                           ? LeadersLayout.floatingTabsHeight : 0)
+                    .onAppear {
+                        if context.path.wrappedValue.count == 1 { context.firstPlayerShown?(player) }
+                    }
             }
             .navigationDestination(for: Game.self) { game in
                 BoxScoreView(
@@ -134,15 +152,18 @@ struct StackDestinations: ViewModifier {
                     liveStore:      context.liveStore,
                     rootTeamId:     context.rootTeamId,
                 )
+                .navigationBarBackButtonHidden(context.drawsOwnBack)
             }
             // Any club's page, from a Standings row, a box score's header or a
             // player's team; and the team news list a team page opens.
             .navigationDestination(for: TeamDestination.self) { team in
                 TeamPageView(bdlTeamId: team.bdlTeamId, context: context)
+                    .navigationBarBackButtonHidden(context.drawsOwnBack)
             }
             // A year's playoff bracket, from Search or that year's standings.
             .navigationDestination(for: PostseasonBracketDestination.self) { dest in
                 PostseasonBracketView(openingYear: dest.year)
+                    .navigationBarBackButtonHidden(context.drawsOwnBack)
             }
             .navigationDestination(for: TeamNewsDestination.self) { dest in
                 TeamNewsListView(
@@ -150,6 +171,7 @@ struct StackDestinations: ViewModifier {
                     lahmanCode: dest.lahmanCode,
                     teamName:   dest.teamName,
                 )
+                .navigationBarBackButtonHidden(context.drawsOwnBack)
             }
     }
 }
