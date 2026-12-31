@@ -1890,7 +1890,15 @@ private struct FinalGameCard: View {
         }()
         // On a playoff game it is that POSTSEASON's record, by either branch.
         let recordText = seasonRecord
-        return HStack(spacing: 6) {
+        if typeSize.isAccessibilitySize {
+            // One text that wraps: the tag outgrows its column at these sizes,
+            // and one line cuts the pitcher's name.
+            return AnyView((Text("\(tag): ").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                + Text(pitcher.person.fullName + (recordText.map { " \($0)" } ?? "")).font(.caption))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading))
+        }
+        return AnyView(HStack(spacing: 6) {
             Text("\(tag):")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
@@ -1900,7 +1908,7 @@ private struct FinalGameCard: View {
                 .font(.caption)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-        }
+        })
     }
 
     /// "HR: Judge (18), Stanton (11)" line shown below the decisions
@@ -1916,7 +1924,7 @@ private struct FinalGameCard: View {
                 (Text("HR: ").font(.caption2.weight(.bold))
                     + Text(homerSegments.joined(separator: ", ")).font(.caption2))
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)
