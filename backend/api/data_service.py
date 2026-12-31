@@ -59,6 +59,7 @@ _PS_PITCH_COLUMNS = [c.key for c in _PitcherSeason.__table__.columns if c.key !=
 # factor), so a career total skips them instead of turning unknown.
 from postseason_stats import NEGRO_CIRCUITS as _NO_PLUS_LEAGUES
 import own_ids
+import roster_positions
 import war_source
 from database.models import WarSeason as _WarSeason
 
@@ -89,6 +90,14 @@ def _hof_summary(db, player_id: int) -> tuple[bool, Optional[int]]:
     return (inducted is not None, inducted.year_inducted if inducted else None)
 
 
+def _shown_position(row) -> Optional[str]:
+    """The position a response carries: an active hitter's from his team's roster
+    (`roster_positions`), else the stored one."""
+    if isinstance(row, _PlayerModel):
+        return roster_positions.current(row.bdl_id, row.position)
+    return getattr(row, "position", None)
+
+
 def _bio_dict(row, db=None) -> dict:
     """Pull bio fields off a Player/Pitcher ORM row, plus (when a session is
     provided) HOF status. The session is required for is_hof / hof_year —
@@ -101,6 +110,7 @@ def _bio_dict(row, db=None) -> dict:
     if row is None:
         return {}
     out = {k: getattr(row, k, None) for k in _BIO_COLUMNS}
+    out["position"] = _shown_position(row)
     y, m, d = out.get("birth_year"), out.get("birth_month"), out.get("birth_day")
     out["birthdate"] = (
         f"{int(y):04d}-{int(m):02d}-{int(d):02d}" if (y and m and d) else None
@@ -8740,7 +8750,7 @@ def _heat_entry(db, row, is_pitcher: bool) -> dict:
         "name":         row.name,
         "team":         team_display,
         "team_code":    team_code,
-        "position":     row.position,
+        "position":     _shown_position(row),
         "is_pitcher":   is_pitcher,
         "heat_score":   row.heat_score,
         "heat_tier":    row.heat_tier,

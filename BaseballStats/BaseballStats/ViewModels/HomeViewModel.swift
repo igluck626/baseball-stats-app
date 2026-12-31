@@ -41,6 +41,13 @@ final class HomeViewModel: ObservableObject {
     private var finalizeTask: Task<Void, Never>?
     @Published var didLoad: Bool = false
     @Published var error: String?
+    /// The last load of the team's games, and of its record, got no answer — so the
+    /// card says it couldn't load instead of "No recent games".
+    @Published private(set) var scheduleFailed = false
+    @Published private(set) var recordFailed = false
+    @Published private(set) var newsFailed = false
+    /// Counts "Try Again" on the card, so the cards that load themselves try again too.
+    @Published private(set) var retries = 0
 
     /// Standings + records for ALL teams — passed into BoxScoreView
     /// when the user taps a strip card, so the box score's header
@@ -211,6 +218,7 @@ final class HomeViewModel: ObservableObject {
             teamHistory = []; teamPostseason = []; teamAwards = []; news = []; newsAnswered = false
             endedLocally = []
             rosterPhase = .pending; historyPhase = .pending; awardsPhase = .pending
+            scheduleFailed = false; recordFailed = false; newsFailed = false
             didLoad = false      // the new club opens whole, like the first one
         }
         shownTeamId = bdlTeamId
@@ -248,8 +256,10 @@ final class HomeViewModel: ObservableObject {
         var seasonGames: [BDLGame] = []
         var result: SeasonResult?
         var opener: BDLGame?
+        var answered = false
         if let season = try? await schedule.getTeamSchedule(bdlTeamId: bdlTeamId, season: year,
                                                             fresh: bypassCache) {
+            answered = true
             seasonGames = season.games.filter { !$0.hasPlaceholderTeam }
             result = season.seasonResult
             opener = season.nextSeasonFirstGame
@@ -264,12 +274,15 @@ final class HomeViewModel: ObservableObject {
         // Before Opening Day this year's schedule holds no finished game, so
         // the hero shows how last season ended, and this season's opener next.
         var lastSeasonGames: [BDLGame] = []
-        if !seasonGames.contains(where: { $0.status == "STATUS_FINAL" }),
-           let last = try? await schedule.getTeamSchedule(bdlTeamId: bdlTeamId, season: year - 1,
-                                                          fresh: false) {
-            lastSeasonGames = last.games.filter { !$0.hasPlaceholderTeam }
-            result = last.seasonResult
-            opener = Self.firstRegularGame(seasonGames) ?? last.nextSeasonFirstGame
+        if !seasonGames.contains(where: { $0.status == "STATUS_FINAL" }) {
+            if let last = try? await schedule.getTeamSchedule(bdlTeamId: bdlTeamId, season: year - 1,
+                                                              fresh: false) {
+                lastSeasonGames = last.games.filter { !$0.hasPlaceholderTeam }
+                result = last.seasonResult
+                opener = Self.firstRegularGame(seasonGames) ?? last.nextSeasonFirstGame
+            } else {
+                answered = false      // a year with no games yet, and last year's unknown
+            }
         }
         guard isShowing(bdlTeamId) else { return }      // switched team mid-load: the new load owns the page
         let sorted = Game.numberingDoubleheaders(fetched).sorted {
@@ -282,26 +295,33 @@ final class HomeViewModel: ObservableObject {
         // ⚠️ `isLoading` is the FIRST load's, not this tick's: clearing it here
         // uncovered Home half-loaded all winter, and the L10 and streak pills
         // then pushed the card down.
-        if quiet && sorted.isEmpty { return }
-        let finals = sorted.filter { $0.phase == .final }
-        let liveOrPreview = sorted.filter { $0.phase != .final }
-        // The last game in the five-day window, else the season's last — so an
-        // eliminated team, or one on a long break, still shows its last result.
-        self.lastGame = finals.last ?? Self.lastFinal(seasonGames + lastSeasonGames)
-        // `nextGame` prioritizes live > earliest upcoming in the window, then the
-        // season's next game to be played, then — once the season is over — next
-        // season's opener, if balldontlie lists it.
-        self.nextGame = liveOrPreview.first(where: { $0.phase == .live })
-            ?? liveOrPreview.first
-            ?? Self.nextToPlay(seasonGames)
-            ?? ((result?.isOver ?? false) ? opener?.toGame() : nil)
-        self.seasonResult = result
-        self.recentAndUpcoming = Self.buildStrip(
-            finals: finals, liveOrPreview: liveOrPreview,
-        )
-        // Drop ids no longer on the strip — a favourite-team switch or a day
-        // rollover must not carry yesterday's endings across.
-        self.endedLocally.formIntersection(Set(self.recentAndUpcoming.map(\.gamePk)))
+        // Except when the card says it couldn't load: then any answer is news.
+        let recovering = answered && (scheduleFailed || recordFailed)
+        if quiet && sorted.isEmpty && !recovering { return }
+        // A failed reload keeps the games already on the card, as the record is kept below.
+        let keepsGames = !answered && (lastGame != nil || nextGame != nil)
+        if !keepsGames {
+            let finals = sorted.filter { $0.phase == .final }
+            let liveOrPreview = sorted.filter { $0.phase != .final }
+            // The last game in the five-day window, else the season's last — so an
+            // eliminated team, or one on a long break, still shows its last result.
+            self.lastGame = finals.last ?? Self.lastFinal(seasonGames + lastSeasonGames)
+            // `nextGame` prioritizes live > earliest upcoming in the window, then the
+            // season's next game to be played, then — once the season is over — next
+            // season's opener, if balldontlie lists it.
+            self.nextGame = liveOrPreview.first(where: { $0.phase == .live })
+                ?? liveOrPreview.first
+                ?? Self.nextToPlay(seasonGames)
+                ?? ((result?.isOver ?? false) ? opener?.toGame() : nil)
+            self.seasonResult = result
+            self.recentAndUpcoming = Self.buildStrip(
+                finals: finals, liveOrPreview: liveOrPreview,
+            )
+            // Drop ids no longer on the strip — a favourite-team switch or a day
+            // rollover must not carry yesterday's endings across.
+            self.endedLocally.formIntersection(Set(self.recentAndUpcoming.map(\.gamePk)))
+        }
+        scheduleFailed = !answered && lastGame == nil && nextGame == nil
 
         let recordSeason = Self.recordSeason(calendarYear: year, games: seasonGames, current: CurrentSeason.year)
         var standingsResult = await likelyStandings
@@ -315,6 +335,7 @@ final class HomeViewModel: ObservableObject {
             self.teamRecord    = self.teamRecords[bdlTeamId]
             self.teamStanding  = self.teamStandings[bdlTeamId]
         }
+        self.recordFailed = standingsResult == nil && self.teamRecord == nil
 
         // Streak + last-ten come from our backend (BDL doesn't ship
         // them on `/standings`). Best-effort: failures leave the
@@ -707,8 +728,34 @@ final class HomeViewModel: ObservableObject {
         if isShowing(bdlTeamId) { newsAnswered = true }
     }
 
-    /// Fetch the favorite team's latest news. Fail-silent: any error or an
-    /// empty result leaves `news` empty so the Home section stays hidden.
+    /// "Try Again" on the card: everything on the page that has nothing to show.
+    func retry(bdlTeamId: Int) async {
+        retries += 1
+        async let games: Void = load(bdlTeamId: bdlTeamId, quiet: true)
+        async let headlines: Void = retryNews(bdlTeamId)
+        async let leaders: Void = retryLeaders(bdlTeamId)
+        async let sheets: Void = retrySheets(bdlTeamId)
+        _ = await (games, headlines, leaders, sheets)
+    }
+
+    private func retryNews(_ id: Int) async {
+        if newsFailed { await loadAllNews(bdlTeamId: id) }
+    }
+
+    private func retryLeaders(_ id: Int) async {
+        if teamLeaders?.batting == nil || teamLeaders?.pitching == nil { await loadTeamLeaders(bdlTeamId: id) }
+    }
+
+    private func retrySheets(_ id: Int) async {
+        if historyPhase == .failed { await loadTeamHistory(bdlTeamId: id) }
+        if rosterPhase == .failed {
+            await loadInjuries(bdlTeamId: id)
+            await loadRoster(bdlTeamId: id)
+        }
+    }
+
+    /// Fetch the favorite team's latest news. An empty answer leaves `news` empty
+    /// and the Home section hidden; a failed one says so (`newsFailed`).
     func loadNews(bdlTeamId: Int) async {
         guard let lahmanCode = bdlToLahmanTeamId[bdlTeamId] else {
             news = []
@@ -717,9 +764,11 @@ final class HomeViewModel: ObservableObject {
         isLoadingNews = true
         // The card is a top-headlines teaser; the full set is behind "See All"
         // (TeamNewsListView, limit 25).
-        let articles = ((try? await api.getNews(team: lahmanCode, limit: 10)) ?? [])
+        let articles = try? await api.getNews(team: lahmanCode, limit: 10)
         guard isShowing(bdlTeamId) else { return }
-        news = articles
+        // A failed refresh keeps the headlines already on screen.
+        if let articles { news = articles }
+        newsFailed = articles == nil && news.isEmpty
         isLoadingNews = false
     }
 

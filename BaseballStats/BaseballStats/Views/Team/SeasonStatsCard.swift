@@ -19,6 +19,8 @@ struct SeasonStatsCard: View {
     let bdlTeamId: Int
     let season: Int
     let tint: Color
+    /// Changes when the page is asked to try again, so a failed load does too.
+    var attempt = 0
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var team: TeamSeasonStatsResponse.Team?
@@ -55,7 +57,7 @@ struct SeasonStatsCard: View {
             }
         } else {
             Color.clear.frame(height: 0)
-                .task(id: bdlTeamId) { await load() }
+                .task(id: [bdlTeamId, attempt]) { await load() }
         }
     }
 

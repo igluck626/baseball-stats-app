@@ -305,7 +305,7 @@ private struct ScheduleRow: View {
                 if let recordAfter {
                     Text(recordAfter)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .frame(width: 46, alignment: .trailing)
                 }

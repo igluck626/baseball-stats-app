@@ -39,8 +39,8 @@ enum APIError: Error, LocalizedError {
             return message ?? "Server error (\(status))."
         case .decoding(let err):
             return "Could not parse server response: \(err.localizedDescription)"
-        case .transport(let err):
-            return "Network error: \(err.localizedDescription)"
+        case .transport:
+            return LoadFailedView.connection
         }
     }
 }

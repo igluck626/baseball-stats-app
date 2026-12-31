@@ -64,7 +64,7 @@ struct HomeView: View {
         .task(id: favoritesStore.playerIds) {
             await vm.loadFavoritePlayers(ids: favoritesStore.playerIds)
         }
-        .task { await countdownStore.load() }
+        .task(id: vm.retries) { await countdownStore.load() }
     }
 
     // MARK: - Chrome
@@ -228,6 +228,9 @@ struct TeamPageLayout<Extra: View>: View {
                     stripGames:   vm.recentAndUpcoming,
                     seasonResult: vm.seasonResult,
                     endedGames:   vm.endedLocally,
+                    gamesFailed:  vm.scheduleFailed,
+                    recordFailed: vm.recordFailed,
+                    onRetry:      { await vm.retry(bdlTeamId: entry.bdlTeamId) },
                     onSchedule:   { showingSchedule = true },
                     onTapStripGame: { game in path.wrappedValue.append(game) },
                 )
@@ -236,12 +239,14 @@ struct TeamPageLayout<Extra: View>: View {
                 extra()
 
                 // News holds its place while it loads, so the page below doesn't
-                // jump. A failed/empty fetch leaves no section.
-                if !vm.news.isEmpty || !vm.newsAnswered {
+                // jump. No news leaves no section; a failed load says so.
+                if !vm.news.isEmpty || !vm.newsAnswered || vm.newsFailed {
                     TeamNewsSection(
                         teamArticles:   vm.news,
                         leagueArticles: vm.leagueNews,
+                        failed:         vm.newsAnswered && vm.newsFailed,
                         tint:           tint,
+                        onRetry:        { await vm.loadAllNews(bdlTeamId: entry.bdlTeamId) },
                         onTapArticle:   { article in selectedArticle = article },
                         onSeeAll:       { scope in pushNewsList(scope: scope) },
                     )
@@ -272,7 +277,7 @@ struct TeamPageLayout<Extra: View>: View {
 
                 // Season Stats: the club's totals with MLB ranks. Left column on
                 // a wide window.
-                SeasonStatsCard(bdlTeamId: entry.bdlTeamId, season: UnknownRule.currentSeason, tint: tint)
+                SeasonStatsCard(bdlTeamId: entry.bdlTeamId, season: UnknownRule.currentSeason, tint: tint, attempt: vm.retries)
             }
             .padding(.top, 12)
             .padding(.bottom, 16)
@@ -590,6 +595,10 @@ private struct TeamHeroCard: View {
     /// `HomeViewModel.endedLocally`. Passed as a value rather than a closure so
     /// SwiftUI can diff it and actually redraw when a game ends.
     let endedGames: Set<Int>
+    /// The games, or the record, couldn't be loaded and there are none to keep showing.
+    let gamesFailed: Bool
+    let recordFailed: Bool
+    let onRetry: () async -> Void
     let onSchedule: () -> Void
     let onTapStripGame: (Game) -> Void
 
@@ -669,7 +678,7 @@ private struct TeamHeroCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if hasL10OrStreak {
+            if showsForm {
                 streakLine
             }
             Divider().opacity(0.4)
@@ -679,9 +688,14 @@ private struct TeamHeroCard: View {
                 lastGameRow
                 seasonResultRow(result)
                 if nextGame != nil { nextGameRow }
-            } else {
+            } else if !gamesFailed {
                 lastGameRow
                 nextGameRow
+            }
+            if gamesFailed || recordFailed {
+                CardLoadFailed(title: gamesFailed && recordFailed ? "Couldn't load the record and games"
+                                    : gamesFailed ? "Couldn't load the games" : "Couldn't load the record",
+                               retry: onRetry)
             }
             if !stripGames.isEmpty {
                 Divider().opacity(0.4)
@@ -785,20 +799,25 @@ private struct TeamHeroCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-            Text(recordText)
-                .font(.system(size: recordPointSize, weight: .bold))
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-            Text(divisionText)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .padding(.top, 2)
+            // No dashes for a record that couldn't be loaded: the card says so below.
+            if !recordFailed {
+                Text(recordText)
+                    .font(.system(size: recordPointSize, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                Text(divisionText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var hasL10OrStreak: Bool {
-        streakCode != nil || (lastTenW != nil && lastTenL != nil)
+    /// The L10 and streak pills, until the season is over: they count the regular
+    /// season, so beside "Lost the NLCS 0-4" a "W3" read as wrong.
+    private var showsForm: Bool {
+        HomeGameUtils.showsForm(streak: streakCode, lastTen: lastTenW != nil && lastTenL != nil, result: seasonResult)
     }
 
     /// Form pills, side by side while they fit and stacked when they don't.
@@ -1445,6 +1464,10 @@ enum HomeGameUtils {
     /// postseason", "Season over · Lost the NLCS 0-4 to MIL", "World Series
     /// champions · 4-3 over TOR". The opponent is balldontlie's abbreviation,
     /// shown as the app shows it everywhere ("OAK" reads "ATH").
+    static func showsForm(streak: String?, lastTen: Bool, result: SeasonResult?) -> Bool {
+        (streak != nil || lastTen) && result?.isOver != true
+    }
+
     static func seasonResultLine(_ result: SeasonResult) -> String {
         let opponent = result.opponent.map { teamAbbreviation(for: $0) } ?? ""
         let series = "\(result.wins ?? 0)-\(result.losses ?? 0)"
@@ -1554,15 +1577,7 @@ private struct TeamLeadersSection: View {
                 if loaded == nil && (isLoading || leaders == nil) {
                     loadingRows
                 } else if loaded == nil {
-                    VStack(spacing: 10) {
-                        Text("Couldn't load leaders")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Button("Try Again") { Task { await onRetry() } }
-                            .buttonStyle(.bordered)
-                    }
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
+                    CardLoadFailed(title: "Couldn't load leaders", retry: onRetry)
                 } else {
                     let groups = loaded ?? []
                     if groups.isEmpty {
@@ -2110,12 +2125,14 @@ private struct AddFavoriteTile: View {
 
 /// The team's (or the league's) latest headlines, three of them, in one card.
 /// The app shows no article photos, so there is no picture area. The caller
-/// only renders this while loading or with articles, so an empty or failed
-/// answer resolves to "section absent".
+/// renders this while loading, with articles, or when they couldn't be loaded;
+/// an empty answer resolves to "section absent".
 private struct TeamNewsSection: View {
     let teamArticles: [NewsArticle]
     let leagueArticles: [NewsArticle]
+    let failed: Bool
     let tint: Color
+    let onRetry: () async -> Void
     let onTapArticle: (NewsArticle) -> Void
     let onSeeAll: (NewsScope) -> Void
 
@@ -2146,7 +2163,7 @@ private struct TeamNewsSection: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                if !leagueArticles.isEmpty || teamArticles.isEmpty {
+                if !failed && (!leagueArticles.isEmpty || teamArticles.isEmpty) {
                     Picker("News scope", selection: $scope) {
                         Text("Team").tag(NewsScope.team)
                         Text("League").tag(NewsScope.league)
@@ -2154,7 +2171,9 @@ private struct TeamNewsSection: View {
                     .pickerStyle(.segmented)
                     .padding(.bottom, 6)
                 }
-                if teamArticles.isEmpty {      // still loading: the caller drops an empty answer
+                if failed {
+                    CardLoadFailed(title: "Couldn't load news", retry: onRetry).padding(.bottom, 10)
+                } else if teamArticles.isEmpty {      // still loading: the caller drops an empty answer
                     ForEach(0..<3, id: \.self) { _ in
                         VStack(alignment: .leading, spacing: 4) {
                             Text("A headline about this long, more or less").font(.subheadline.weight(.medium))

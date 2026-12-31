@@ -556,7 +556,7 @@ enum BallDontLieError: LocalizedError {
         case .decodingError:
             return "Unable to parse response"
         case .unknown:
-            return "Something went wrong — please try again"
+            return LoadFailedView.connection      // no answer came back
         }
     }
 }

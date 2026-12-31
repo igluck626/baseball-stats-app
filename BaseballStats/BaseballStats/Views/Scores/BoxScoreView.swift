@@ -1252,6 +1252,8 @@ struct BoxScoreView: View {
                 plateAppearances:    vm.plateAppearances,
                 awayAbbr:            teamAbbr(vm.game.teams.away.team),
                 homeAbbr:            teamAbbr(vm.game.teams.home.team),
+                awayColorCode:       lahmanCode(for: vm.game.teams.away.team, bdlTeamId: vm.game.bdlAwayTeamId),
+                homeColorCode:       lahmanCode(for: vm.game.teams.home.team, bdlTeamId: vm.game.bdlHomeTeamId),
                 autoExpandOnScoring: true,
                 isEmbedded:          true,
             )
@@ -1497,6 +1499,8 @@ struct BoxScoreView: View {
                     plateAppearances:    vm.plateAppearances,
                     awayAbbr:            teamAbbr(vm.game.teams.away.team),
                     homeAbbr:            teamAbbr(vm.game.teams.home.team),
+                    awayColorCode:       lahmanCode(for: vm.game.teams.away.team, bdlTeamId: vm.game.bdlAwayTeamId),
+                    homeColorCode:       lahmanCode(for: vm.game.teams.home.team, bdlTeamId: vm.game.bdlHomeTeamId),
                     autoExpandOnScoring: false,
                     isEmbedded:          true,
                     // From the box score, so the reconciliation compares two

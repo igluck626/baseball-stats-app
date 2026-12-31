@@ -102,7 +102,7 @@ struct StandingsView: View {
                     }
                 }
             }
-            .navigationTitle("Standings")
+            .navigationTitle(Self.title(mode: stack.mode, bracketSeason: awaitingDefault ? nil : bracketVM.season))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .toolbar {
@@ -165,6 +165,12 @@ struct StandingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .standingsShouldRefresh)) { _ in
             Task { await viewModel.loadStandings() }
         }
+    }
+
+    /// The bracket has no year menu, so its title says which postseason it is.
+    static func title(mode: Mode, bracketSeason: Int?) -> String {
+        guard mode == .bracket, let bracketSeason else { return "Standings" }
+        return "\(String(bracketSeason)) Postseason"
     }
 
     // MARK: - Chrome

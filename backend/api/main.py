@@ -40,6 +40,7 @@ import news_service
 import postseason_ingest
 import postseason_series
 import postseason_stats
+import roster_positions
 import season_phase
 import season_countdown
 import team_contact
@@ -1238,6 +1239,7 @@ def _run_nightly_update() -> None:
         threading.Thread(target=_warm_form_baseline, args=("post-nightly",),
                          name="form-warmup-nightly", daemon=True).start()
         _start_club_boards_warmup("post-nightly")
+        roster_positions.start_refresh("post-nightly", data_service._bdl_get_json, _cache.clear)
         with _nightly_lock:
             _nightly_state["running"]  = False
             _nightly_state["phase"]    = None
@@ -1316,6 +1318,8 @@ async def lifespan(app: FastAPI):
     # /season/phase answers only from a stored value; derive it now (a ~30-page
     # walk) so the first request after a restart finds one.
     season_phase.start_refresh("startup", data_service._bdl_get_json)
+    # Where each active hitter plays now, for the position beside his name.
+    roster_positions.start_refresh("startup", data_service._bdl_get_json, _cache.clear)
     # /games/records for the current season: walk it now, then re-read the
     # recent days every 3 minutes, so the request path only ever reads.
     game_records.start_loop(data_service._bdl_get_json, _records_current_seasons,

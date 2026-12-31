@@ -8,8 +8,11 @@
 import SwiftUI
 
 struct LoadFailedView: View {
+    /// What every screen says when no answer came: one sentence, whichever service was asked.
+    static let connection = "Check your connection and try again."
+
     let title: String
-    var message = "Check your connection and try again."
+    var message = Self.connection
     let retry: () async -> Void
 
     var body: some View {
@@ -22,6 +25,36 @@ struct LoadFailedView: View {
                 .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The same message inside a card that shares its screen with others.
+struct CardLoadFailed: View {
+    let title: String
+    let retry: () async -> Void
+    @State private var trying = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(LoadFailedView.connection)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            Button {
+                trying = true
+                Task { await retry(); trying = false }
+            } label: {
+                Text("Try Again").opacity(trying ? 0 : 1).overlay { if trying { ProgressView() } }
+            }
+            .buttonStyle(.bordered)
+            .disabled(trying)
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
     }
 }
 

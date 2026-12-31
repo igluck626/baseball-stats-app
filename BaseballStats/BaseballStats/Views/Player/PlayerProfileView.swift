@@ -1184,7 +1184,8 @@ struct PlayerProfileScreen: View {
                     .init(label: "G",   value: formatCount(effective.G),   rank: .unrankable),
                     .init(label: "PA",  value: formatCount(effective.PA),  rank: .unrankable),
                 ],
-                showsWARInfo: true
+                showsWARInfo: true,
+                ranksLoaded: battingRanksVM.didLoad
             )
         } else if let error = viewModel.error {
             errorCard(error)
@@ -1242,7 +1243,8 @@ struct PlayerProfileScreen: View {
                     .init(label: "SO",   value: formatCount(effective.SO),                             rank: rankableSlot("SO", ranks)),
                     .init(label: "BB",   value: formatCount(effective.BB),                             rank: .unrankable),
                 ],
-                showsWARInfo: true
+                showsWARInfo: true,
+                ranksLoaded: pitchingRanksVM.didLoad
             )
         } else if let error = viewModel.error {
             errorCard(error)
@@ -1415,19 +1417,21 @@ struct PlayerProfileScreen: View {
         liveBadge: Bool = false,
         items: [StatItem],
         showsWARInfo: Bool = false,
+        /// Until the ranks arrive a row keeps its line for them, so it doesn't grow.
+        ranksLoaded: Bool = true,
         /// What a tap on the card does, for VoiceOver's button on its title.
         onOpen: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 10) {
             gridHeader(title: title, subtitle: subtitle, liveBadge: liveBadge, showsWARInfo: showsWARInfo, onOpen: onOpen)
-            // A card whose stats are never ranked (the postseason ones) keeps no line for ranks.
-            let ranked = items.contains { $0.rank != .unrankable }
             VStack(spacing: 8) {
                 if typeSize.isAccessibilitySize {
-                    statsLargeGrid(items, ranked: ranked)
+                    statsLargeGrid(items, ranked: true)
                 } else {
-                    statsRankedRow(Array(items.prefix(5)), ranked: ranked)
-                    statsRankedRow(Array(items.dropFirst(5).prefix(5)), ranked: ranked)
+                    // A row with no rank in it keeps no line for them.
+                    ForEach([Array(items.prefix(5)), Array(items.dropFirst(5).prefix(5))], id: \.first?.label) { row in
+                        statsRankedRow(row, ranked: RankSlot.keepsLine(row.map(\.rank), loaded: ranksLoaded))
+                    }
                 }
             }
         }
@@ -2246,6 +2250,11 @@ enum RankSlot: Hashable {
     case unrankable
 
     var isShown: Bool { if case .rank = self { return true } else { return false } }
+
+    /// Whether a row of stats keeps a line for ranks: when it shows one, or may once they load.
+    static func keepsLine(_ ranks: [RankSlot], loaded: Bool) -> Bool {
+        ranks.contains { $0.isShown || (!loaded && $0 != .unrankable) }
+    }
 }
 
 /// One cell on the current-season grid: value + label + rank slot.

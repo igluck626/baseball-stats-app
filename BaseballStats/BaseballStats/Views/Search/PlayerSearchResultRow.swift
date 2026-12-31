@@ -50,7 +50,7 @@ struct PlayerSearchResultRow: View {
                 if !sharesName, let careerYears = player.careerYears {
                     Text(careerYears)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
 

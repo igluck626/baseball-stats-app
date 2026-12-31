@@ -269,14 +269,13 @@ struct AskView: View {
                 // helps every size, not only the large ones.
                 Text("Narrow by season, opponent, handedness, count, or the postseason. Season and career figures from 1876; pitch-by-pitch situations from 1910. Each question is answered on its own.")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 4)
                 // Questions go to an outside AI (Apple's guideline 5.1.2(i) asks apps to say so);
                 // the policy says what is kept, and for how long.
                 Text(Self.aiNotice)
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .tint(.secondary)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal)
             .padding(.bottom, 12)

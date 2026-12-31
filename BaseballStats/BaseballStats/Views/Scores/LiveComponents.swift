@@ -250,6 +250,9 @@ struct PlaysView: View {
     var plateAppearances: [BDLPlateAppearance] = []
     let awayAbbr: String
     let homeAbbr: String
+    /// The clubs' colour codes; nil draws no stripe (a club we hold no colour for).
+    let awayColorCode: String?
+    let homeColorCode: String?
     let autoExpandOnScoring: Bool
     /// When true, render the header + expanded body inline without
     /// the standalone glass-card wrapper. The caller is responsible
@@ -434,19 +437,16 @@ struct PlaysView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.red)
                     .frame(width: 38, alignment: .leading)
+                // The club's stripe and letters, as everywhere else in the app.
                 if let abbr = scoringAbbr {
-                    Text(abbr)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule().fill(
-                                row.scoredHome
-                                    ? Color.blue.opacity(0.8)
-                                    : Color.orange.opacity(0.85)
-                            )
-                        )
+                    HStack(spacing: 4) {
+                        if let code = row.scoredHome ? homeColorCode : awayColorCode {
+                            TeamColorSwatch(code: code, height: 13)
+                        }
+                        Text(abbr)
+                            .font(.caption.weight(.bold))
+                    }
+                    .fixedSize()
                 }
                 // A run with no sentence within reach still gets a row: the
                 // run is a fact even where the words are missing, and an
