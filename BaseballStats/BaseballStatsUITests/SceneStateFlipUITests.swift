@@ -151,7 +151,7 @@ final class SceneStateFlipUITests: XCTestCase {
         tab(app, "Standings").tap()
         let standingsMode = app.segmentedControls.buttons["Standings"]
         if standingsMode.waitForExistence(timeout: 5) { standingsMode.tap() }
-        let teamRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'BOS'")).firstMatch
+        let teamRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Boston Red Sox'")).firstMatch
         XCTAssertTrue(teamRow.waitForExistence(timeout: 20), "no Red Sox row in Standings")
         teamRow.tap()
         let standingsTitle = pushedTitle(app, root: "Standings")

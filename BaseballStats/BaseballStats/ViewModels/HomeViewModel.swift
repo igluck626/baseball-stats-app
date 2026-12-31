@@ -757,9 +757,10 @@ final class HomeViewModel: ObservableObject {
             var failed = false
             for await (i, cards) in group {
                 guard let cards else { failed = true; continue }
-                if !cards.isEmpty { pairs.append((i, StatLeaderGroup(stat: stats[i], cards: cards))) }
+                pairs.append((i, StatLeaderGroup(stat: stats[i], cards: cards)))
             }
-            if failed && pairs.isEmpty { return nil }
+            // Not one name anywhere: "No leaders yet", or a failure if any stat didn't answer.
+            if pairs.allSatisfy({ $0.1.cards.isEmpty }) { return failed ? nil : [] }
             return pairs.sorted { $0.0 < $1.0 }.map { $0.1 }
         }
     }
@@ -1076,6 +1077,16 @@ struct StatLeaderGroup: Identifiable, Hashable {
     /// PA / IP threshold, etc.).
     let cards: [LeaderCard]
     var id: String { stat }
+
+    /// What an empty stat says. A club can finish a season with nobody at the
+    /// innings or plate appearances a rate asks for: the 2026 Rockies' ERA and WHIP.
+    var emptyNote: String {
+        switch stat {
+        case "ERA", "WHIP": return "No qualifying pitchers"
+        case "AVG", "OPS":  return "No qualifying hitters"
+        default:            return "No leaders yet"
+        }
+    }
 }
 
 struct TeamLeaders: Hashable {

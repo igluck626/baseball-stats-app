@@ -1630,7 +1630,12 @@ private struct TeamLeadersSection: View {
             Text(statDisplayName(group.stat))
                 .font(.caption2.weight(.semibold))
                 .tracking(0.8)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(SpokenStats.name(group.stat))
+                .accessibilityAddTraits(.isHeader)
+            if group.cards.isEmpty {
+                Text(group.emptyNote).font(.subheadline).foregroundStyle(.secondary)
+            }
             VStack(spacing: 2) {
                 ForEach(Array(group.cards.enumerated()), id: \.offset) { idx, card in
                     Button {

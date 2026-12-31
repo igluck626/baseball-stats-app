@@ -162,7 +162,7 @@ struct RosterSheet: View {
                             if typeSize.isAccessibilitySize {
                                 largeTable(players)
                             } else {
-                                columnHeaderRow
+                                columnHeaderRow.accessibilityHidden(true)
                                 ForEach(Array(players.enumerated()), id: \.element.bdl_id) { idx, player in
                                     rowButton(player: player)
                                     if idx < players.count - 1 {
@@ -267,9 +267,19 @@ struct RosterSheet: View {
                 row(player)
             }
             .buttonStyle(.plain)
+            .spokenLabel(spokenName(player), spokenStats(player))
         } else {
-            row(player)
+            row(player).spokenRow(spokenName(player), spokenStats(player))
         }
+    }
+
+    private func spokenName(_ p: RosterPlayer) -> String {
+        [p.name, PositionAbbreviation.canonical(p.position).uppercased(), Self.secondaryLine(p)?.replacingOccurrences(of: " · ", with: ", ")]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func spokenStats(_ p: RosterPlayer) -> String {
+        SpokenStats.line(zip(statColumns, statValues(for: p)).map { (stat: $0, value: $1) })
     }
 
     /// Table row: name + position chip on the left, five fixed-width

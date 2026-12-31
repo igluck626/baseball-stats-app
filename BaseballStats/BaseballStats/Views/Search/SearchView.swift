@@ -168,7 +168,10 @@ struct SearchView: View {
         ZStack {
             NavigationLink(value: value) { EmptyView() }
                 .opacity(0)
+                .accessibilityHidden(true)
             row()
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
         }
         .listRowSeparatorTint(Color(.systemGray4))
     }
@@ -434,6 +437,7 @@ private struct TeamResultRow: View {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())

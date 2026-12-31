@@ -971,6 +971,7 @@ struct PlayerCompareView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(height: CompareLayout.rowHeight * scale)
                         .padding(.leading, 14)
+                        .spokenRow(SpokenStats.name(stat.label), spokenRow(stat, values: values))
                     if idx != vm.stats.count - 1 { Divider().opacity(0.3) }
                 }
             }
@@ -1087,6 +1088,14 @@ struct PlayerCompareView: View {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// "Barry Bonds 162.8, best, Ken Griffey 83.8".
+    private func spokenRow(_ stat: CompareStat, values: [Int: [String: Double?]]) -> String {
+        vm.players.map { p in
+            let best = isBest(player: p, stat: stat, isPitcher: vm.comparisonType?.isPitcher ?? false, values: values)
+            return "\(p.name) \(formatted(values[p.id]?[stat.label] ?? nil, format: stat.format))" + (best ? ", best" : "")
+        }.joined(separator: ", ")
+    }
+
     private func playerColumn(
         _ player: ComparePlayer,
         values: [Int: [String: Double?]],
@@ -1117,6 +1126,7 @@ struct PlayerCompareView: View {
             Divider().opacity(0.3)
             ForEach(Array(vm.stats.enumerated()), id: \.element.id) { idx, stat in
                 statCell(player: player, stat: stat, values: values)
+                    .accessibilityHidden(true)      // read with the stat's name
                 if idx != vm.stats.count - 1 { Divider().opacity(0.3) }
             }
         }

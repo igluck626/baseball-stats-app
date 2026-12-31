@@ -635,6 +635,7 @@ private struct DivisionCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     scrollablePane
                 }
+                .accessibilityHidden(true)      // read with each club
             }
             }
         }
@@ -673,13 +674,15 @@ private struct DivisionCard: View {
 
     private var frozenPane: some View {
         VStack(spacing: 0) {
-            FrozenIdentityHeader()
+            FrozenIdentityHeader().accessibilityHidden(true)
             Divider().opacity(0.4)
             ForEach(Array(teams.enumerated()), id: \.offset) { index, team in
                 FrozenIdentityCell(
                     team: team,
                     isLeader: team.rank == 1,
                     isFavorite: team.team_id != nil && team.team_id == favoriteCode,
+                    spokenStats: statsRow(team).spoken,
+                    holdsWildCard: team.team_id.map(holders.contains) == true
                 )
                     .background(rowBackground(team))
                 if index != teams.indices.last {
@@ -1047,6 +1050,7 @@ private struct LeagueTable: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 scrollablePane
             }
+            .accessibilityHidden(true)      // read with each club
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
@@ -1069,13 +1073,14 @@ private struct LeagueTable: View {
                 // (rather than once at the top of the league) so the
                 // column labels stay visible as the user scrolls
                 // through NL East → NL Central → NL West.
-                FrozenIdentityHeader()
+                FrozenIdentityHeader().accessibilityHidden(true)
                 Divider().opacity(0.4)
                 ForEach(Array(group.teams.enumerated()), id: \.offset) { tIdx, team in
                     FrozenIdentityCell(
                         team: team,
                         isLeader: team.rank == 1,
                         isFavorite: isFavorite(team),
+                        spokenStats: statsRow(team, leader: group.teams.first).spoken
                     )
                     if tIdx != group.teams.indices.last {
                         Divider().opacity(0.25)
@@ -1182,11 +1187,27 @@ private struct FrozenIdentityCell: View {
     /// The user's favorite team — gets a small gold star after its
     /// abbreviation. Defaults false so non-favorite rows are unchanged.
     var isFavorite: Bool = false
+    /// The row's numbers, for VoiceOver.
+    let spokenStats: String
+    var holdsWildCard: Bool = false
 
     var body: some View {
         teamLink {
             identity
         }
+    }
+
+    /// "Los Angeles Dodgers, favorite team, division, magic number 4".
+    private var spokenName: String {
+        var parts = [SpokenStats.club(team.team_id)]
+        if isFavorite { parts.append("favorite team") }
+        if let mark = ClinchMark(team.clinch_indicator) {
+            parts.append(mark == .eliminated || mark == .bestRecord ? mark.meaning : "clinched \(mark.meaning)")
+        } else if holdsWildCard {
+            parts.append("in a wild card spot")
+        }
+        if isLeader, let magic = team.shownMagicNumber { parts.append("magic number \(magic)") }
+        return parts.joined(separator: ", ")
     }
 
     /// The row's team opens its page — any season's row, since the page is the
@@ -1198,9 +1219,10 @@ private struct FrozenIdentityCell: View {
         if let code = team.team_id, let id = lahmanToBDLTeamId[code] {
             NavigationLink(value: TeamDestination(bdlTeamId: id)) { label() }
                 .buttonStyle(.plain)
+                .spokenLabel(spokenName, spokenStats)
                 .accessibilityHint("Opens the team page")
         } else {
-            label()
+            label().spokenRow(spokenName, spokenStats)
         }
     }
 
@@ -1375,6 +1397,8 @@ private struct ScrollableStatsRow: View {
         out.append(("RDIFF", formatDiff(diff)))
         return out.map { (stat: $0.0, value: $0.1) }
     }
+
+    var spoken: String { SpokenStats.line(cells) }
 
     /// Today's results have moved this club's record off the official one.
     var isAdjusted: Bool { (adjustment?.wDelta ?? 0) > 0 || (adjustment?.lDelta ?? 0) > 0 }

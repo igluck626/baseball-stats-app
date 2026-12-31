@@ -1074,7 +1074,8 @@ struct PlayerProfileScreen: View {
             title: "\(String(line.season)) Postseason",
             subtitle: postseasonSubtitle(line.rounds.last?.roundName, line.rounds.last?.series),
             liveBadge: viewModel.postseason?.isLive(batting: true) == true,
-            items: postseasonBattingStatItems(line.totals)
+            items: postseasonBattingStatItems(line.totals),
+            onOpen: { openPostseasonGameLog(season: line.season) }
         )
         .contentShape(Rectangle())
         .onTapGesture { openPostseasonGameLog(season: line.season) }
@@ -1086,7 +1087,8 @@ struct PlayerProfileScreen: View {
             subtitle: postseasonSubtitle(line.rounds.last?.roundName, line.rounds.last?.series),
             liveBadge: viewModel.postseason?.isLive(batting: false) == true,
             items: postseasonPitchingStatItems(line.totals,
-                                               starter: postseasonPitcherIsStarter(viewModel.postseason?.pitching?.career))
+                                               starter: postseasonPitcherIsStarter(viewModel.postseason?.pitching?.career)),
+            onOpen: { openPostseasonGameLog(season: line.season) }
         )
         .contentShape(Rectangle())
         .onTapGesture { openPostseasonGameLog(season: line.season) }
@@ -1412,10 +1414,12 @@ struct PlayerProfileScreen: View {
         subtitle: String?,
         liveBadge: Bool = false,
         items: [StatItem],
-        showsWARInfo: Bool = false
+        showsWARInfo: Bool = false,
+        /// What a tap on the card does, for VoiceOver's button on its title.
+        onOpen: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 10) {
-            gridHeader(title: title, subtitle: subtitle, liveBadge: liveBadge, showsWARInfo: showsWARInfo)
+            gridHeader(title: title, subtitle: subtitle, liveBadge: liveBadge, showsWARInfo: showsWARInfo, onOpen: onOpen)
             // A card whose stats are never ranked (the postseason ones) keeps no line for ranks.
             let ranked = items.contains { $0.rank != .unrankable }
             VStack(spacing: 8) {
@@ -1431,14 +1435,19 @@ struct PlayerProfileScreen: View {
     }
 
     private func gridHeader(title: String, subtitle: String?, liveBadge: Bool = false,
-                            showsWARInfo: Bool = false) -> some View {
+                            showsWARInfo: Bool = false, onOpen: (() -> Void)? = nil) -> some View {
         // Side by side; at the accessibility sizes the club goes under the title, rather than the two
         // breaking words ("Dodg-ers") to fit one line.
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             HStack(spacing: 8) {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                let name = Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                if let onOpen {
+                    name.accessibilityAddTraits(.isButton).accessibilityHint("Opens the game log").accessibilityAction(.default, onOpen)
+                } else {
+                    name
+                }
                 // "How we calculate WAR", in the title's line: on its own row it left an empty strip under the grid.
                 if showsWARInfo { WARInfoButton() }
                 if liveBadge {
@@ -1699,7 +1708,8 @@ struct PlayerProfileScreen: View {
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    // `Color`: in a button the bare style is a tint of the button's own colour, 2.2:1 here.
+                    .foregroundStyle(Color.secondary)
             }
             .accessibilityLabel("Choose columns")
     }
@@ -1773,6 +1783,22 @@ struct PlayerProfileScreen: View {
     /// How far under the page's top edge the career table's headings stop: clear
     /// of the player's name where that floats over the page.
     private var headingsTop: CGFloat { nameFloats ? 52 : 0 }
+
+    private func spokenSeason(year: Int?, team: String?, league: String?, leaders: [String: String]?, allTeams: Bool,
+                              cells: [StatCell]) -> SpokenSeason {
+        let club = allTeams ? TradedLayout.allTeamsLabel : SpokenStats.club(
+            (team?.count ?? 0) <= 3 ? team : displayTeamCode(team, season: year, league: league))
+        let age = formatAge(seasonYear: year, birthYear: player.birth_year, birthMonth: player.birth_month, birthDay: player.birth_day)
+        let awards = CareerAwardChipsCell(year: year, league: league, awardYear: year.flatMap { viewModel.awardsByYear[$0] },
+                                          onAwardTap: { _ in }).spoken
+        return SpokenSeason(
+            label: [formatYear(year), club, age == "—" ? nil : "age \(age)"].compactMap { $0 }.joined(separator: ", "),
+            value: ([SpokenStats.line(cells, leaders: leaders)] + awards.map(\.words)).joined(separator: ", "),
+            isSelected: year.map(selectedSeasons.contains) ?? false,
+            onOpen: { year.map(jumpToGameLogs(year:)) },
+            onSelect: { year.map(toggleSeasonSelection) },
+            votes: awards.compactMap { a in a.vote.map { v in ("\(v.spoken) voting", { presentingVoting = v }) } })
+    }
 
     // MARK: The career tables at the accessibility text sizes
 
@@ -1877,12 +1903,15 @@ struct PlayerProfileScreen: View {
                         allTeams: season.year.map { traded[$0] != nil } ?? false,
                         expanded: season.year.map { isTradedExpanded("batting", $0) } ?? false,
                         clubCount: season.year.flatMap { traded[$0]?.teams.count } ?? 0,
-                        onToggleExpand: { season.year.map { toggleTraded("batting", $0) } }
+                        onToggleExpand: { season.year.map { toggleTraded("batting", $0) } },
+                        spoken: spokenSeason(year: season.year, team: season.team, league: season.league, leaders: season.leaders,
+                                             allTeams: season.year.map { traded[$0] != nil } ?? false,
+                                             cells: battingCells(season, visible: visibleBattingColumns))
                     )
                     if let y = season.year, isTradedExpanded("batting", y), let t = traded[y] {
                         ForEach(Array(t.teams.enumerated()), id: \.offset) { _, club in
                             Divider().opacity(0.2)
-                            CareerFrozenClubRow(team: club.team, year: y, teamWidth: teamWidth)
+                            CareerFrozenClubRow(team: club.team, year: y, teamWidth: teamWidth, cells: battingCells(club, visible: visibleBattingColumns))
                         }
                     }
                     if index != sorted.indices.last {
@@ -1891,6 +1920,7 @@ struct PlayerProfileScreen: View {
                 }
                 Divider()
                 BattingCareerFrozenTotalsRow(teamWidth: teamWidth)
+                    .spokenRow("Career", SpokenStats.line(battingCells(agg, totals, visible: visibleBattingColumns)))
             }
             .frame(width: paneWidth)
             .background(Rectangle().fill(.ultraThinMaterial).shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0))
@@ -1914,10 +1944,12 @@ struct PlayerProfileScreen: View {
                             onSelectToggle: { season.year.map(toggleSeasonSelection) },
                             onAwardTap: { presentingVoting = $0 }
                         )
+                        .accessibilityHidden(true)      // read with its year
                         if let y = season.year, isTradedExpanded("batting", y), let t = traded[y] {
                             ForEach(Array(t.teams.enumerated()), id: \.offset) { _, club in
                                 Divider().opacity(0.2)
                                 BattingCareerScrollableClubRow(club: club, visible: visibleBattingColumns)
+                                    .accessibilityHidden(true)
                             }
                         }
                         if index != sorted.indices.last {
@@ -1930,6 +1962,7 @@ struct PlayerProfileScreen: View {
                         totals: totals,
                         visible: visibleBattingColumns
                     )
+                    .accessibilityHidden(true)
                 }
             }
         }
@@ -1972,12 +2005,15 @@ struct PlayerProfileScreen: View {
                         allTeams: season.year.map { traded[$0] != nil } ?? false,
                         expanded: season.year.map { isTradedExpanded("pitching", $0) } ?? false,
                         clubCount: season.year.flatMap { traded[$0]?.teams.count } ?? 0,
-                        onToggleExpand: { season.year.map { toggleTraded("pitching", $0) } }
+                        onToggleExpand: { season.year.map { toggleTraded("pitching", $0) } },
+                        spoken: spokenSeason(year: season.year, team: season.team, league: season.league, leaders: season.leaders,
+                                             allTeams: season.year.map { traded[$0] != nil } ?? false,
+                                             cells: pitchingCells(season, visible: visiblePitchingColumns))
                     )
                     if let y = season.year, isTradedExpanded("pitching", y), let t = traded[y] {
                         ForEach(Array(t.teams.enumerated()), id: \.offset) { _, club in
                             Divider().opacity(0.2)
-                            CareerFrozenClubRow(team: club.team, year: y, teamWidth: teamWidth)
+                            CareerFrozenClubRow(team: club.team, year: y, teamWidth: teamWidth, cells: pitchingCells(club, visible: visiblePitchingColumns))
                         }
                     }
                     if index != sorted.indices.last {
@@ -1986,6 +2022,7 @@ struct PlayerProfileScreen: View {
                 }
                 Divider()
                 PitchingCareerFrozenTotalsRow(teamWidth: teamWidth)
+                    .spokenRow("Career", SpokenStats.line(pitchingCells(agg, totals, visible: visiblePitchingColumns)))
             }
             .frame(width: paneWidth)
             .background(Rectangle().fill(.ultraThinMaterial).shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0))
@@ -2009,10 +2046,12 @@ struct PlayerProfileScreen: View {
                             onSelectToggle: { season.year.map(toggleSeasonSelection) },
                             onAwardTap: { presentingVoting = $0 }
                         )
+                        .accessibilityHidden(true)      // read with its year
                         if let y = season.year, isTradedExpanded("pitching", y), let t = traded[y] {
                             ForEach(Array(t.teams.enumerated()), id: \.offset) { _, club in
                                 Divider().opacity(0.2)
                                 PitchingCareerScrollableClubRow(club: club, visible: visiblePitchingColumns)
+                                    .accessibilityHidden(true)
                             }
                         }
                         if index != sorted.indices.last {
@@ -2025,6 +2064,7 @@ struct PlayerProfileScreen: View {
                         totals: totals,
                         visible: visiblePitchingColumns
                     )
+                    .accessibilityHidden(true)
                 }
             }
         }
@@ -2104,6 +2144,36 @@ struct PlayerProfileScreen: View {
     private func jumpToGameLogs(year: Int) {
         gameLogYear = year
         selectedTab = .gameLogs
+    }
+}
+
+/// A career season as VoiceOver reads it: one stop on its year, with the taps the
+/// rest of the row takes as named actions.
+private struct SpokenSeason {
+    let label: String
+    let value: String
+    let isSelected: Bool
+    let onOpen: () -> Void
+    let onSelect: () -> Void
+    let votes: [(name: String, open: () -> Void)]
+}
+
+private struct SpokenSeasonRow: ViewModifier {
+    let spoken: SpokenSeason
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .spokenLabel(spoken.label, spoken.value)
+            .accessibilityHint("Opens the game log")
+            .accessibilityAddTraits(spoken.isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityActions {
+                Button(spoken.isSelected ? "Unselect season" : "Select season to total", action: spoken.onSelect)
+                ForEach(spoken.votes.indices, id: \.self) { i in
+                    Button(spoken.votes[i].name, action: spoken.votes[i].open)
+                }
+            }
+            .accessibilityAction(.default, spoken.onOpen)
     }
 }
 
@@ -2227,6 +2297,17 @@ private struct StatBlock: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity)
+        // The number and its name together; read down the card they were ten numbers, then ten names.
+        .spokenRow([SpokenStats.phrase(label, value) ?? "\(SpokenStats.name(label)), not available", spokenRank]
+            .compactMap { $0 }.joined(separator: ", "), "")
+    }
+
+    private var spokenRank: String? {
+        switch rank {
+        case .rank(.league(let r, let lg)): return "\(SeasonStatsFormat.ordinal(r)) in the \(lg)"
+        case .rank(.mlb(let r)):            return "\(SeasonStatsFormat.ordinal(r)) in the majors"
+        default: return nil
+        }
     }
 
     @ViewBuilder
@@ -2541,6 +2622,8 @@ struct AwardVotingDestination: Identifiable, Hashable {
     let year: Int
     let league: String  // "AL" / "NL" / "ML"
     var id: String { "\(award)-\(year)-\(league)" }
+    /// The award in words, for VoiceOver.
+    var spoken: String { award == "ROY" ? "Rookie of the Year" : award }
 }
 
 /// Per-season awards cell — text-only chips separated by " · ", with
@@ -2558,6 +2641,22 @@ private struct CareerAwardChipsCell: View {
     var large = false
 
     var isEmpty: Bool { chipItems.isEmpty }
+
+    /// Each chip in words, "3rd in MVP voting", and the ballot it opens.
+    var spoken: [(words: String, vote: AwardVotingDestination?)] {
+        chipItems.map { item in
+            let words: String
+            switch item.text {
+            case "AS": words = "All-Star"
+            case "GG": words = "Gold Glove"
+            case "SS": words = "Silver Slugger"
+            default:
+                let rank = item.text.split(separator: "-").last.flatMap { Int($0) }
+                words = "\(rank.map(SeasonStatsFormat.ordinal) ?? "") in \(item.destination?.spoken ?? item.text) voting"
+            }
+            return (words, item.destination)
+        }
+    }
     private var separatorFont: Font { large ? .caption : .system(size: 10) }
     private var chipFont: Font { large ? .caption.weight(.semibold) : .system(size: 10, weight: .semibold) }
 
@@ -2929,6 +3028,7 @@ private struct BattingCareerFrozenSeasonRow: View {
     var expanded: Bool = false
     var clubCount: Int = 0
     var onToggleExpand: () -> Void = {}
+    let spoken: SpokenSeason
 
     var body: some View {
         HStack(spacing: 0) {
@@ -2946,6 +3046,7 @@ private struct BattingCareerFrozenSeasonRow: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { onTapYearCell() }
+            .modifier(SpokenSeasonRow(spoken: spoken))
 
             Color.clear.frame(width: BattingCareerColumn.ageTeamGap)
             // Lahman → modern code lookup with league disambiguation
@@ -2964,6 +3065,7 @@ private struct BattingCareerFrozenSeasonRow: View {
                     .padding(.horizontal, 2)
                     .contentShape(Rectangle())
                     .onTapGesture { onSelectToggle() }
+                    .accessibilityHidden(true)      // read with the year
             }
         }
         .font(.system(size: 11))
@@ -3043,6 +3145,7 @@ private struct BattingCareerScrollableHeader: View {
             // scrollable section. Non-sortable, so plain text
             // rather than a CareerHeaderCell.
             Text("Awards")
+                .accessibilityHidden(true)
                 .frame(width: careerAwardsCellWidth, alignment: .leading)
                 .padding(.horizontal, 2)
                 .foregroundStyle(.secondary)
@@ -3283,6 +3386,7 @@ private struct PitchingCareerFrozenSeasonRow: View {
     var expanded: Bool = false
     var clubCount: Int = 0
     var onToggleExpand: () -> Void = {}
+    let spoken: SpokenSeason
 
     var body: some View {
         HStack(spacing: 0) {
@@ -3300,6 +3404,7 @@ private struct PitchingCareerFrozenSeasonRow: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { onTapYearCell() }
+            .modifier(SpokenSeasonRow(spoken: spoken))
 
             Color.clear.frame(width: PitchingCareerColumn.ageTeamGap)
             if allTeams {
@@ -3314,6 +3419,7 @@ private struct PitchingCareerFrozenSeasonRow: View {
                     .padding(.horizontal, 2)
                     .contentShape(Rectangle())
                     .onTapGesture { onSelectToggle() }
+                    .accessibilityHidden(true)      // read with the year
             }
         }
         .font(.system(size: 11))
@@ -3393,6 +3499,7 @@ private struct PitchingCareerScrollableHeader: View {
             if visible.contains("SO/9")  { CareerHeaderCell(label: "SO/9",  width: PitchingCareerColumn.soPer9,  alignment: .trailing, sort: $sort) }
             if visible.contains("SO/BB") { CareerHeaderCell(label: "SO/BB", width: PitchingCareerColumn.soBB,    alignment: .trailing, sort: $sort) }
             Text("Awards")
+                .accessibilityHidden(true)
                 .frame(width: careerAwardsCellWidth, alignment: .leading)
                 .padding(.horizontal, 2)
                 .foregroundStyle(.secondary)
@@ -3637,6 +3744,7 @@ private struct CareerFrozenClubRow: View {
     let team: String
     let year: Int
     let teamWidth: CGFloat
+    let cells: [StatCell]
     var body: some View {
         HStack(spacing: 0) {
             Color.clear.frame(width: BattingCareerColumn.year).padding(.horizontal, 2)
@@ -3652,6 +3760,7 @@ private struct CareerFrozenClubRow: View {
         .foregroundStyle(.secondary)
         .padding(.leading, 12)
         .frame(height: TradedLayout.clubRowHeight)
+        .spokenRow("\(String(year)), \(SpokenStats.club(team))", SpokenStats.line(cells))
     }
 }
 
@@ -4267,6 +4376,7 @@ private struct MultiYearSummarySheet: View {
                         dataRow(values: per162Values)
                     }
                 }
+                .accessibilityHidden(true)      // read with each label
             }
 
             Spacer(minLength: 0)
@@ -4284,14 +4394,14 @@ private struct MultiYearSummarySheet: View {
             // rendering anything.
             Color.clear.frame(height: headerRowHeight)
             Color.clear.frame(height: dividerSlotHeight)
-            rowLabel("Total")
-            rowLabel("Per season")
-            rowLabel(per162Label)
+            rowLabel("Total", totalValues)
+            rowLabel("Per season", perSeasonValues)
+            rowLabel(per162Label, per162Values)
         }
         .frame(width: 74, alignment: .leading)
     }
 
-    private func rowLabel(_ s: String) -> some View {
+    private func rowLabel(_ s: String, _ values: [String]) -> some View {
         Text(s)
             .font(.caption.weight(.semibold))
             .lineLimit(1)
@@ -4299,6 +4409,7 @@ private struct MultiYearSummarySheet: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: dataRowHeight, alignment: .center)
+            .spokenRow(s, SpokenStats.line(zip(cols, values).map { (stat: $0, value: $1) }))
     }
 
     private var headerRow: some View {
@@ -4659,6 +4770,10 @@ private struct CareerHeaderCell: View {
                 sort = CareerSort(key: key, direction: .descending)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sort by \(SpokenStats.name(label))")
+        .accessibilityValue(isActive ? (sort.direction == .descending ? "High to low" : "Low to high") : "")
+        .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
     }
 
     private var indicator: some View {
@@ -5996,9 +6111,10 @@ private struct PostseasonTableFrame: View {
         if typeSize.isAccessibilitySize { largeText } else { table }
     }
 
+    private func cells(_ v: [String]) -> [StatCell] { zip(columns, v).map { ($0.0, $1) } }
+
     private var largeText: some View {
-        func cells(_ v: [String]) -> [(stat: String, value: String)] { zip(columns, v).map { ($0.0, $1) } }
-        return LargeTextStatTable(rows: seasons.enumerated().map { i, s in
+        LargeTextStatTable(rows: seasons.enumerated().map { i, s in
             .init(id: i, name: "\(s.year) · \(displayTeamCode(s.team, season: s.year))",
                   detail: "Age " + formatAge(seasonYear: s.year, birthYear: birth.year, birthMonth: birth.month, birthDay: birth.day),
                   cells: cells(s.values), onTap: { onTap(i) }, numbersAction: ("Shows its series", { onTap(i) }))
@@ -6011,7 +6127,7 @@ private struct PostseasonTableFrame: View {
     private var table: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                frozenRow(year: "Year", age: "Age", team: "Team", header: true)
+                frozenRow(year: "Year", age: "Age", team: "Team", header: true).accessibilityHidden(true)
                 Divider()
                 ForEach(Array(seasons.enumerated()), id: \.offset) { i, s in
                     frozenRow(year: String(s.year),
@@ -6020,17 +6136,24 @@ private struct PostseasonTableFrame: View {
                               team: displayTeamCode(s.team, season: s.year), header: false)
                         .contentShape(Rectangle())
                         .onTapGesture { onTap(i) }
+                        .accessibilityElement(children: .ignore)
+                        .spokenLabel("\(String(s.year)), \(SpokenStats.club(s.team))", SpokenStats.line(cells(s.values)))
+                        .accessibilityHint("Shows its series")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { onTap(i) }
                     if i != seasons.count - 1 { Divider().opacity(0.4) }
                 }
                 Divider()
                 frozenRow(year: "Career", age: "", team: "", header: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.systemGray5).opacity(0.7))
+                    .spokenRow("Career", SpokenStats.line(cells(career)))
             }
             .frame(width: postseasonFrozenWidth)
             .background(Rectangle().fill(.ultraThinMaterial).shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0))
             .zIndex(1)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            FilledColumns(columns: columns.map(\.1).reduce(0, +), padding: CGFloat(columns.count) * 4 + 12) {
                 VStack(spacing: 0) {
                     statRow(columns.map(\.0), header: true)
                     Divider()
@@ -6045,6 +6168,7 @@ private struct PostseasonTableFrame: View {
                         .background(Color(.systemGray5).opacity(0.7))
                 }
             }
+            .accessibilityHidden(true)      // read with each year
         }
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 16))   // the frozen column's square corners
@@ -6078,7 +6202,7 @@ private struct PostseasonTableFrame: View {
         HStack(spacing: 0) {
             ForEach(Array(zip(values, columns).enumerated()), id: \.offset) { _, pair in
                 Text(pair.0)
-                    .frame(width: pair.1.1, alignment: .trailing)
+                    .columnWidth(pair.1.1, alignment: .trailing)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)

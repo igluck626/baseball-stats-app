@@ -59,6 +59,7 @@ struct PlayerSearchResultRow: View {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .padding(.vertical, 6)
         // The whole row is the tap target: a plain-style button otherwise

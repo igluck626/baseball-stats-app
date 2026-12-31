@@ -74,6 +74,18 @@ final class GameLogsViewModel: ObservableObject {
         return currentYear
     }
 
+    /// He retired before the first game log. He used to be offered every year from
+    /// his last season to 1898, each an empty table.
+    var playedBeforeGameLogs: Bool { seasonUpperBound < seasonLowerBound }
+
+    /// The season on screen has games, or is still being fetched. Without any, a
+    /// splits table is a table of dashes.
+    var showsSplits: Bool {
+        if let games = gameLogResponse?.games { return !games.isEmpty }
+        // No answer yet. A season the server has nothing for is a 404: no answer, no error, done loading.
+        return gameLogResponse == nil && error == nil && (isLoading || loadGeneration == 0)
+    }
+
     init(player: PlayerSearchResult, isPitcher: Bool,
          initialSeason: Int? = nil, api: APIClient = .shared) {
         self.playerId = player.player_id
@@ -93,6 +105,7 @@ final class GameLogsViewModel: ObservableObject {
     private var loadGeneration = 0
 
     func load() async {
+        guard !playedBeforeGameLogs else { return }
         // ⚠️ ONLY THE NEWEST LOAD LANDS. Each season change starts its own load, uncancelled; a slow
         // 2019 answering after a quick switch to 2015 used to put 2019's games under a "2015" picker
         // (pre-release audit, 2026-12-01). An older answer — or its error — is dropped.
@@ -129,6 +142,15 @@ private enum SplitRow: Hashable {
         case .last(let n): return "Last \(n)"
         case .season:      return "Season"
         case .custom:      return "Custom"
+        }
+    }
+
+    /// `label` for VoiceOver.
+    func spoken(custom: Int?) -> String {
+        switch self {
+        case .last(let n): return "Last \(n) games"
+        case .season:      return "Season"
+        case .custom:      return custom.map { "Custom, last \($0) games" } ?? "Custom number of games"
         }
     }
 }
@@ -217,8 +239,13 @@ struct GameLogsView: View {
                 if GameLogResolver.source(season: postseasonYear) == .retrosheet {
                     RetrosheetCredit()
                 }
+            } else if vm.playedBeforeGameLogs {
+                tableMessage(systemImage: "list.bullet.rectangle.portrait", text: "Game logs start in 1898.")
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
             } else {
-                if typeSize.isAccessibilitySize { largeSplits } else { splitsTable }
+                if vm.showsSplits {
+                    if typeSize.isAccessibilitySize { largeSplits } else { splitsTable }
+                }
                 if seasonEarnedRuns != nil {
                     Text("Season ER and ERA are the official totals. Game records from this era can differ.")
                         .font(.caption)
@@ -275,7 +302,7 @@ struct GameLogsView: View {
             // intrinsic width of its content so it can't expand to grab
             // half the table from the flexible ScrollView next to it.
             VStack(spacing: 0) {
-                splitsFrozenHeader
+                splitsFrozenHeader.accessibilityHidden(true)
                 Divider()
                 ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
                     splitsFrozenLabelRow(row)
@@ -289,9 +316,9 @@ struct GameLogsView: View {
             .zIndex(1)
 
             // Scrollable pane — counting + rate stats.
-            ScrollView(.horizontal, showsIndicators: false) {
+            FilledColumns(columns: SplitsLayout.columns(isPitcher: isPitcher), padding: SplitsLayout.padding(isPitcher: isPitcher) + 12) {
                 VStack(spacing: 0) {
-                    splitsScrollableHeader
+                    splitsScrollableHeader.accessibilityHidden(true)
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
                         splitsScrollableStatRow(row)
@@ -390,7 +417,7 @@ struct GameLogsView: View {
 
     private func splitsHeaderCell(_ label: String, width: CGFloat) -> some View {
         Text(label)
-            .frame(width: width, alignment: .trailing)
+            .columnWidth(width, alignment: .trailing)
             .padding(.horizontal, 2)
     }
 
@@ -412,6 +439,11 @@ struct GameLogsView: View {
         .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { handleSplitTap(row) }
+        .accessibilityElement(children: .ignore)
+        .spokenLabel(row.spoken(custom: Int(customInput)), SpokenStats.line(snapshot(for: row).splitCells(isPitcher: isPitcher)))
+        .accessibilityHint("Shows these games")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { handleSplitTap(row) }
     }
 
     /// Scrollable-side stat cells for one split row.
@@ -424,9 +456,9 @@ struct GameLogsView: View {
             if row == .custom {
                 customGCell()
             } else {
-                statCell(formatInt(snapshot.g), width: SplitsLayout.g)
+                statCell(formatInt(snapshot.g), width: SplitsLayout.g).accessibilityHidden(true)
             }
-            scrollableStatCellsAfterG(snapshot)
+            scrollableStatCellsAfterG(snapshot).accessibilityHidden(true)      // read with the row's name
         }
         .font(.caption)
         .padding(.trailing, 12)
@@ -464,7 +496,7 @@ struct GameLogsView: View {
 
     private func statCell(_ text: String, width: CGFloat) -> some View {
         Text(text)
-            .frame(width: width, alignment: .trailing)
+            .columnWidth(width, alignment: .trailing)
             .monospacedDigit()
             .padding(.horizontal, 2)
     }
@@ -482,11 +514,13 @@ struct GameLogsView: View {
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .frame(width: SplitsLayout.g, alignment: .trailing)
+            .columnWidth(SplitsLayout.g, alignment: .trailing)
             .background(
                 RoundedRectangle(cornerRadius: 4)
                     .fill(Color(.systemGray6))
             )
+            .padding(.horizontal, 2)        // as every other cell, or the row's numbers sit off their columns
+            .accessibilityLabel("Custom number of games")
             .onSubmit { selectedRow = .custom }
     }
 
@@ -551,10 +585,10 @@ struct GameLogsView: View {
 
     private var seasonPicker: some View {
         // Per-player span: debut (clamped to 1898) → last season (retired) or
-        // current year (active). min/max guards against odd bio data (lo > hi).
+        // current year (active). `playedBeforeGameLogs` keeps lo > hi off this screen.
         let lo = vm.seasonLowerBound
         let hi = vm.seasonUpperBound
-        let years = Array((min(lo, hi)...max(lo, hi)).reversed())
+        let years = Array((min(lo, hi)...hi).reversed())
         return HStack {
             Text("Season")
                 .font(.subheadline)
@@ -807,6 +841,7 @@ private struct MonthSectionLabel: View {
             .fixedSize()
             .padding(.leading, 12)
             .frame(width: gameLogFrozenPaneWidth, height: monthSectionLabelHeight, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -900,6 +935,13 @@ enum SplitsLayout {
     // Rate stats
     static let rate: CGFloat = 44
     static let era:  CGFloat = 44
+
+    /// The scrolling columns added up, and the 4pt around each.
+    static func columns(isPitcher: Bool) -> CGFloat {
+        isPitcher ? g + ip + h + r + er + bb + so + hr + era
+                  : g + ab + h + hr + rbi + bb + so + sb + 4 * rate
+    }
+    static func padding(isPitcher: Bool) -> CGFloat { 4 * (isPitcher ? 9 : 12) }
 }
 
 // MARK: - Window snapshot
@@ -1100,6 +1142,10 @@ private enum BattingGameColumn {
     static let obp:  CGFloat = 44
     static let slg:  CGFloat = 44
     static let ops:  CGFloat = 44
+
+    /// The scrolling columns added up; the padding around and after them.
+    static let columns = ab + r + h + tb + dbl + trp + hr + rbi + bb + so + sb + avg + obp + slg + ops
+    static let padding: CGFloat = 15 * 4 + 12
 }
 
 // Same shape for pitching. Result column is intentionally absent (not
@@ -1119,6 +1165,10 @@ private enum PitchingGameColumn {
     static let hr:   CGFloat = 26
     static let hbp:  CGFloat = 30
     static let era:  CGFloat = 44
+
+    /// The scrolling columns added up; the padding around and after them.
+    static let columns = dec + ip + h + r + er + bb + so + hr + hbp + era
+    static let padding: CGFloat = 10 * 4 + 12
 }
 
 /// Pitching frozen pane is wider than the shared batting width because
@@ -1162,10 +1212,10 @@ private struct BattingGameLogTable: View {
                     ForEach(Array(groups.enumerated()), id: \.element.id) { gIdx, group in
                         if gIdx > 0 { Divider() }
                         MonthSectionLabel(label: monthFullName(group.month, year: group.year))
-                        BattingFrozenHeader()
+                        BattingFrozenHeader().accessibilityHidden(true)
                         Divider()
                         ForEach(Array(group.games.enumerated()), id: \.offset) { idx, gc in
-                            BattingFrozenGameRow(game: gc.game, alternate: !idx.isMultiple(of: 2),
+                            BattingFrozenGameRow(game: gc.game, rates: gc.battingRates, alternate: !idx.isMultiple(of: 2),
                                       onTap: onTapGame,
                                       isPending: pendingGameId == gc.game.game_id)
                             if idx != group.games.indices.last { Divider().opacity(0.25) }
@@ -1174,10 +1224,10 @@ private struct BattingGameLogTable: View {
                     }
                 }
                 if let rows {
-                    BattingFrozenHeader()
+                    BattingFrozenHeader().accessibilityHidden(true)
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { idx, gc in
-                        BattingFrozenGameRow(game: gc.game, alternate: !idx.isMultiple(of: 2),
+                        BattingFrozenGameRow(game: gc.game, rates: gc.battingRates, alternate: !idx.isMultiple(of: 2),
                                       onTap: onTapGame,
                                       isPending: pendingGameId == gc.game.game_id)
                         if idx != rows.indices.last { Divider().opacity(0.25) }
@@ -1190,7 +1240,8 @@ private struct BattingGameLogTable: View {
 
             // Scrollable pane — must mirror the frozen pane row-for-row
             // so heights line up across both sides.
-            ScrollView(.horizontal, showsIndicators: false) {
+            FilledColumns(columns: BattingGameColumn.columns,
+                          padding: BattingGameColumn.padding) {
                 VStack(spacing: 0) {
                     if let groups {
                         ForEach(Array(groups.enumerated()), id: \.element.id) { gIdx, group in
@@ -1223,6 +1274,7 @@ private struct BattingGameLogTable: View {
                     }
                 }
             }
+            .accessibilityHidden(true)      // read with each game
         }
     }
 }
@@ -1335,8 +1387,8 @@ private struct LargeTextPostseasonLog<Row>: View {
 private struct BattingFrozenHeader: View {
     var body: some View {
         HStack(spacing: 0) {
-            Text("Date").frame(width: BattingGameColumn.date, alignment: .leading)
-            Text("Opp") .frame(width: BattingGameColumn.opp,  alignment: .leading)
+            Text("Date").columnWidth(BattingGameColumn.date, alignment: .leading)
+            Text("Opp") .columnWidth(BattingGameColumn.opp, alignment: .leading)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1349,21 +1401,21 @@ private struct BattingFrozenHeader: View {
 private struct BattingScrollableHeader: View {
     var body: some View {
         HStack(spacing: 0) {
-            Text("AB") .frame(width: BattingGameColumn.ab,  alignment: .trailing).padding(.horizontal, 2)
-            Text("R")  .frame(width: BattingGameColumn.r,   alignment: .trailing).padding(.horizontal, 2)
-            Text("H")  .frame(width: BattingGameColumn.h,   alignment: .trailing).padding(.horizontal, 2)
-            Text("TB") .frame(width: BattingGameColumn.tb,  alignment: .trailing).padding(.horizontal, 2)
-            Text("2B") .frame(width: BattingGameColumn.dbl, alignment: .trailing).padding(.horizontal, 2)
-            Text("3B") .frame(width: BattingGameColumn.trp, alignment: .trailing).padding(.horizontal, 2)
-            Text("HR") .frame(width: BattingGameColumn.hr,  alignment: .trailing).padding(.horizontal, 2)
-            Text("RBI").frame(width: BattingGameColumn.rbi, alignment: .trailing).padding(.horizontal, 2)
-            Text("BB") .frame(width: BattingGameColumn.bb,  alignment: .trailing).padding(.horizontal, 2)
-            Text("SO") .frame(width: BattingGameColumn.so,  alignment: .trailing).padding(.horizontal, 2)
-            Text("SB") .frame(width: BattingGameColumn.sb,  alignment: .trailing).padding(.horizontal, 2)
-            Text("AVG").frame(width: BattingGameColumn.avg, alignment: .trailing).padding(.horizontal, 2)
-            Text("OBP").frame(width: BattingGameColumn.obp, alignment: .trailing).padding(.horizontal, 2)
-            Text("SLG").frame(width: BattingGameColumn.slg, alignment: .trailing).padding(.horizontal, 2)
-            Text("OPS").frame(width: BattingGameColumn.ops, alignment: .trailing).padding(.horizontal, 2)
+            Text("AB") .columnWidth(BattingGameColumn.ab, alignment: .trailing).padding(.horizontal, 2)
+            Text("R")  .columnWidth(BattingGameColumn.r, alignment: .trailing).padding(.horizontal, 2)
+            Text("H")  .columnWidth(BattingGameColumn.h, alignment: .trailing).padding(.horizontal, 2)
+            Text("TB") .columnWidth(BattingGameColumn.tb, alignment: .trailing).padding(.horizontal, 2)
+            Text("2B") .columnWidth(BattingGameColumn.dbl, alignment: .trailing).padding(.horizontal, 2)
+            Text("3B") .columnWidth(BattingGameColumn.trp, alignment: .trailing).padding(.horizontal, 2)
+            Text("HR") .columnWidth(BattingGameColumn.hr, alignment: .trailing).padding(.horizontal, 2)
+            Text("RBI").columnWidth(BattingGameColumn.rbi, alignment: .trailing).padding(.horizontal, 2)
+            Text("BB") .columnWidth(BattingGameColumn.bb, alignment: .trailing).padding(.horizontal, 2)
+            Text("SO") .columnWidth(BattingGameColumn.so, alignment: .trailing).padding(.horizontal, 2)
+            Text("SB") .columnWidth(BattingGameColumn.sb, alignment: .trailing).padding(.horizontal, 2)
+            Text("AVG").columnWidth(BattingGameColumn.avg, alignment: .trailing).padding(.horizontal, 2)
+            Text("OBP").columnWidth(BattingGameColumn.obp, alignment: .trailing).padding(.horizontal, 2)
+            Text("SLG").columnWidth(BattingGameColumn.slg, alignment: .trailing).padding(.horizontal, 2)
+            Text("OPS").columnWidth(BattingGameColumn.ops, alignment: .trailing).padding(.horizontal, 2)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1375,11 +1427,15 @@ private struct BattingScrollableHeader: View {
 
 private struct BattingFrozenGameRow: View {
     let game: GameLog
+    let rates: CumulativeBattingRates
     let alternate: Bool
     /// Non-nil when this stack can open a box score.
     var onTap: ((GameLog) -> Void)? = nil
     /// True while this row's game is being resolved.
     var isPending: Bool = false
+
+    private var spoken: String { SpokenStats.game(date: game.game_date, homeAway: game.home_away, opponent: SpokenStats.club(game.opponent)) }
+    private var line: String { SpokenStats.line(battingGameCells(game, rates)) }
 
     var body: some View {
         // NO VISUAL AFFORDANCE, AND THAT IS THE HOUSE PATTERN RATHER THAN AN
@@ -1398,8 +1454,10 @@ private struct BattingFrozenGameRow: View {
                 Button { onTap(game) } label: { content }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("gameLogs.row")
+                    .spokenLabel(isPending ? "Opening" : spoken, line)
+                    .accessibilityHint("Opens the box score")
             } else {
-                content
+                content.spokenRow(spoken, line)
             }
         }
     }
@@ -1423,10 +1481,10 @@ private struct BattingFrozenGameRow: View {
     private var content: some View {
         HStack(spacing: 0) {
             dateCell
-                .frame(width: BattingGameColumn.date, alignment: .leading)
+                .columnWidth(BattingGameColumn.date, alignment: .leading)
                 .monospacedDigit()
             opponentLabel(game)
-                .frame(width: BattingGameColumn.opp, alignment: .leading)
+                .columnWidth(BattingGameColumn.opp, alignment: .leading)
         }
         .font(.caption)
         .padding(.leading, 12)
@@ -1446,21 +1504,21 @@ private struct BattingScrollableGameRow: View {
     let alternate: Bool
     var body: some View {
         HStack(spacing: 0) {
-            Text(formatInt(game.AB))        .frame(width: BattingGameColumn.ab,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.R))         .frame(width: BattingGameColumn.r,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.H))         .frame(width: BattingGameColumn.h,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(perGameTB(game))).frame(width: BattingGameColumn.tb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.doubles))   .frame(width: BattingGameColumn.dbl, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.triples))   .frame(width: BattingGameColumn.trp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.HR))        .frame(width: BattingGameColumn.hr,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.RBI))       .frame(width: BattingGameColumn.rbi, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.BB))        .frame(width: BattingGameColumn.bb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.SO))        .frame(width: BattingGameColumn.so,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.SB))        .frame(width: BattingGameColumn.sb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(rates.avg))        .frame(width: BattingGameColumn.avg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(rates.obp))        .frame(width: BattingGameColumn.obp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(rates.slg))        .frame(width: BattingGameColumn.slg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(rates.ops))        .frame(width: BattingGameColumn.ops, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.AB))        .columnWidth(BattingGameColumn.ab, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.R))         .columnWidth(BattingGameColumn.r, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.H))         .columnWidth(BattingGameColumn.h, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(perGameTB(game))).columnWidth(BattingGameColumn.tb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.doubles))   .columnWidth(BattingGameColumn.dbl, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.triples))   .columnWidth(BattingGameColumn.trp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.HR))        .columnWidth(BattingGameColumn.hr, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.RBI))       .columnWidth(BattingGameColumn.rbi, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.BB))        .columnWidth(BattingGameColumn.bb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.SO))        .columnWidth(BattingGameColumn.so, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.SB))        .columnWidth(BattingGameColumn.sb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(rates.avg))        .columnWidth(BattingGameColumn.avg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(rates.obp))        .columnWidth(BattingGameColumn.obp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(rates.slg))        .columnWidth(BattingGameColumn.slg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(rates.ops))        .columnWidth(BattingGameColumn.ops, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
         }
         .font(.caption)
         .padding(.trailing, 12)
@@ -1478,9 +1536,9 @@ private struct BattingFrozenMonthTotalsRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Text(monthShortName(group.month))
-                .frame(width: BattingGameColumn.date, alignment: .leading)
+                .columnWidth(BattingGameColumn.date, alignment: .leading)
             Text("")
-                .frame(width: BattingGameColumn.opp, alignment: .leading)
+                .columnWidth(BattingGameColumn.opp, alignment: .leading)
         }
         .font(.caption.weight(.semibold))
         .padding(.leading, 12)
@@ -1488,6 +1546,8 @@ private struct BattingFrozenMonthTotalsRow: View {
         .frame(height: 32)
         .background(Color(.systemGray5).opacity(0.7))
         .overlay(alignment: .top) { Divider() }
+        .spokenRow("\(monthFullName(group.month, year: group.year)) totals",
+                   SpokenStats.line(totalsCells(group.monthlyTotals, games: group.games.map(\.game), isPitcher: false)))
     }
 }
 
@@ -1496,23 +1556,23 @@ private struct BattingScrollableMonthTotalsRow: View {
     var body: some View {
         let m = group.monthlyTotals
         HStack(spacing: 0) {
-            Text(formatInt(m.ab))     .frame(width: BattingGameColumn.ab,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.r))      .frame(width: BattingGameColumn.r,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.h))      .frame(width: BattingGameColumn.h,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.tb))     .frame(width: BattingGameColumn.tb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.doubles)).frame(width: BattingGameColumn.dbl, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.triples)).frame(width: BattingGameColumn.trp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.hr))     .frame(width: BattingGameColumn.hr,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.rbi))    .frame(width: BattingGameColumn.rbi, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.bb))     .frame(width: BattingGameColumn.bb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.so))     .frame(width: BattingGameColumn.so,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.sb))     .frame(width: BattingGameColumn.sb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.ab))     .columnWidth(BattingGameColumn.ab, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.r))      .columnWidth(BattingGameColumn.r, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.h))      .columnWidth(BattingGameColumn.h, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.tb))     .columnWidth(BattingGameColumn.tb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.doubles)).columnWidth(BattingGameColumn.dbl, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.triples)).columnWidth(BattingGameColumn.trp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.hr))     .columnWidth(BattingGameColumn.hr, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.rbi))    .columnWidth(BattingGameColumn.rbi, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.bb))     .columnWidth(BattingGameColumn.bb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.so))     .columnWidth(BattingGameColumn.so, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.sb))     .columnWidth(BattingGameColumn.sb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
             // Rates computed from this month's counting stats only — not
             // season-to-date through the month.
-            Text(format3(m.avg)).frame(width: BattingGameColumn.avg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(m.obp)).frame(width: BattingGameColumn.obp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(m.slg)).frame(width: BattingGameColumn.slg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format3(m.ops)).frame(width: BattingGameColumn.ops, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(m.avg)).columnWidth(BattingGameColumn.avg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(m.obp)).columnWidth(BattingGameColumn.obp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(m.slg)).columnWidth(BattingGameColumn.slg, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format3(m.ops)).columnWidth(BattingGameColumn.ops, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
         }
         .font(.caption.weight(.semibold))
         .padding(.trailing, 12)
@@ -1540,10 +1600,10 @@ private struct PitchingGameLogTable: View {
                     ForEach(Array(groups.enumerated()), id: \.element.id) { gIdx, group in
                         if gIdx > 0 { Divider() }
                         MonthSectionLabel(label: monthFullName(group.month, year: group.year))
-                        PitchingFrozenHeader()
+                        PitchingFrozenHeader().accessibilityHidden(true)
                         Divider()
                         ForEach(Array(group.games.enumerated()), id: \.offset) { idx, gc in
-                            PitchingFrozenGameRow(game: gc.game, alternate: !idx.isMultiple(of: 2),
+                            PitchingFrozenGameRow(game: gc.game, cumulativeERA: gc.cumulativeERA, alternate: !idx.isMultiple(of: 2),
                                       onTap: onTapGame,
                                       isPending: pendingGameId == gc.game.game_id)
                             if idx != group.games.indices.last { Divider().opacity(0.25) }
@@ -1552,10 +1612,10 @@ private struct PitchingGameLogTable: View {
                     }
                 }
                 if let rows {
-                    PitchingFrozenHeader()
+                    PitchingFrozenHeader().accessibilityHidden(true)
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { idx, gc in
-                        PitchingFrozenGameRow(game: gc.game, alternate: !idx.isMultiple(of: 2),
+                        PitchingFrozenGameRow(game: gc.game, cumulativeERA: gc.cumulativeERA, alternate: !idx.isMultiple(of: 2),
                                       onTap: onTapGame,
                                       isPending: pendingGameId == gc.game.game_id)
                         if idx != rows.indices.last { Divider().opacity(0.25) }
@@ -1566,7 +1626,8 @@ private struct PitchingGameLogTable: View {
             .background(Rectangle().fill(.ultraThinMaterial).shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0))
             .zIndex(1)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            FilledColumns(columns: PitchingGameColumn.columns,
+                          padding: PitchingGameColumn.padding) {
                 VStack(spacing: 0) {
                     if let groups {
                         ForEach(Array(groups.enumerated()), id: \.element.id) { gIdx, group in
@@ -1599,6 +1660,7 @@ private struct PitchingGameLogTable: View {
                     }
                 }
             }
+            .accessibilityHidden(true)      // read with each game
         }
     }
 }
@@ -1606,8 +1668,8 @@ private struct PitchingGameLogTable: View {
 private struct PitchingFrozenHeader: View {
     var body: some View {
         HStack(spacing: 0) {
-            Text("Date").frame(width: PitchingGameColumn.date, alignment: .leading)
-            Text("Opp") .frame(width: PitchingGameColumn.opp,  alignment: .leading)
+            Text("Date").columnWidth(PitchingGameColumn.date, alignment: .leading)
+            Text("Opp") .columnWidth(PitchingGameColumn.opp, alignment: .leading)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1620,16 +1682,16 @@ private struct PitchingFrozenHeader: View {
 private struct PitchingScrollableHeader: View {
     var body: some View {
         HStack(spacing: 0) {
-            Text("DEC").frame(width: PitchingGameColumn.dec, alignment: .center).padding(.horizontal, 2)
-            Text("IP") .frame(width: PitchingGameColumn.ip,  alignment: .trailing).padding(.horizontal, 2)
-            Text("H")  .frame(width: PitchingGameColumn.h,   alignment: .trailing).padding(.horizontal, 2)
-            Text("R")  .frame(width: PitchingGameColumn.r,   alignment: .trailing).padding(.horizontal, 2)
-            Text("ER") .frame(width: PitchingGameColumn.er,  alignment: .trailing).padding(.horizontal, 2)
-            Text("BB") .frame(width: PitchingGameColumn.bb,  alignment: .trailing).padding(.horizontal, 2)
-            Text("SO") .frame(width: PitchingGameColumn.so,  alignment: .trailing).padding(.horizontal, 2)
-            Text("HR") .frame(width: PitchingGameColumn.hr,  alignment: .trailing).padding(.horizontal, 2)
-            Text("HBP").frame(width: PitchingGameColumn.hbp, alignment: .trailing).padding(.horizontal, 2)
-            Text("ERA").frame(width: PitchingGameColumn.era, alignment: .trailing).padding(.horizontal, 2)
+            Text("DEC").columnWidth(PitchingGameColumn.dec, alignment: .center).padding(.horizontal, 2)
+            Text("IP") .columnWidth(PitchingGameColumn.ip, alignment: .trailing).padding(.horizontal, 2)
+            Text("H")  .columnWidth(PitchingGameColumn.h, alignment: .trailing).padding(.horizontal, 2)
+            Text("R")  .columnWidth(PitchingGameColumn.r, alignment: .trailing).padding(.horizontal, 2)
+            Text("ER") .columnWidth(PitchingGameColumn.er, alignment: .trailing).padding(.horizontal, 2)
+            Text("BB") .columnWidth(PitchingGameColumn.bb, alignment: .trailing).padding(.horizontal, 2)
+            Text("SO") .columnWidth(PitchingGameColumn.so, alignment: .trailing).padding(.horizontal, 2)
+            Text("HR") .columnWidth(PitchingGameColumn.hr, alignment: .trailing).padding(.horizontal, 2)
+            Text("HBP").columnWidth(PitchingGameColumn.hbp, alignment: .trailing).padding(.horizontal, 2)
+            Text("ERA").columnWidth(PitchingGameColumn.era, alignment: .trailing).padding(.horizontal, 2)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1641,11 +1703,15 @@ private struct PitchingScrollableHeader: View {
 
 private struct PitchingFrozenGameRow: View {
     let game: GameLog
+    let cumulativeERA: Double?
     let alternate: Bool
     /// Non-nil when this stack can open a box score.
     var onTap: ((GameLog) -> Void)? = nil
     /// True while this row's game is being resolved.
     var isPending: Bool = false
+
+    private var spoken: String { SpokenStats.game(date: game.game_date, homeAway: game.home_away, opponent: SpokenStats.club(game.opponent)) }
+    private var line: String { SpokenStats.line(pitchingGameCells(game, era: cumulativeERA)) }
 
     var body: some View {
         // NO VISUAL AFFORDANCE, AND THAT IS THE HOUSE PATTERN RATHER THAN AN
@@ -1664,8 +1730,10 @@ private struct PitchingFrozenGameRow: View {
                 Button { onTap(game) } label: { content }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("gameLogs.row")
+                    .spokenLabel(isPending ? "Opening" : spoken, line)
+                    .accessibilityHint("Opens the box score")
             } else {
-                content
+                content.spokenRow(spoken, line)
             }
         }
     }
@@ -1689,10 +1757,10 @@ private struct PitchingFrozenGameRow: View {
     private var content: some View {
         HStack(spacing: 0) {
             dateCell
-                .frame(width: PitchingGameColumn.date, alignment: .leading)
+                .columnWidth(PitchingGameColumn.date, alignment: .leading)
                 .monospacedDigit()
             opponentLabel(game)
-                .frame(width: PitchingGameColumn.opp, alignment: .leading)
+                .columnWidth(PitchingGameColumn.opp, alignment: .leading)
         }
         .font(.caption)
         .padding(.leading, 12)
@@ -1713,18 +1781,18 @@ private struct PitchingScrollableGameRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Text(game.result == "ND" || game.result == nil ? "—" : game.result!)
-                .frame(width: PitchingGameColumn.dec, alignment: .center)
+                .columnWidth(PitchingGameColumn.dec, alignment: .center)
                 .foregroundStyle(decisionColor(game.result))
                 .padding(.horizontal, 2)
-            Text(formatIP(game.IP)) .frame(width: PitchingGameColumn.ip,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.H)) .frame(width: PitchingGameColumn.h,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.R)) .frame(width: PitchingGameColumn.r,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.ER)).frame(width: PitchingGameColumn.er,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.BB)).frame(width: PitchingGameColumn.bb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.SO)).frame(width: PitchingGameColumn.so,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.HR)).frame(width: PitchingGameColumn.hr,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(game.HBP)).frame(width: PitchingGameColumn.hbp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(format2(cumulativeERA)).frame(width: PitchingGameColumn.era, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatIP(game.IP)) .columnWidth(PitchingGameColumn.ip, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.H)) .columnWidth(PitchingGameColumn.h, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.R)) .columnWidth(PitchingGameColumn.r, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.ER)).columnWidth(PitchingGameColumn.er, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.BB)).columnWidth(PitchingGameColumn.bb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.SO)).columnWidth(PitchingGameColumn.so, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.HR)).columnWidth(PitchingGameColumn.hr, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(game.HBP)).columnWidth(PitchingGameColumn.hbp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(format2(cumulativeERA)).columnWidth(PitchingGameColumn.era, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
         }
         .font(.caption)
         .padding(.trailing, 12)
@@ -1742,9 +1810,9 @@ private struct PitchingFrozenMonthTotalsRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Text(monthShortName(group.month))
-                .frame(width: PitchingGameColumn.date, alignment: .leading)
+                .columnWidth(PitchingGameColumn.date, alignment: .leading)
             Text("")
-                .frame(width: PitchingGameColumn.opp, alignment: .leading)
+                .columnWidth(PitchingGameColumn.opp, alignment: .leading)
         }
         .font(.caption.weight(.semibold))
         .padding(.leading, 12)
@@ -1752,6 +1820,8 @@ private struct PitchingFrozenMonthTotalsRow: View {
         .frame(height: 32)
         .background(Color(.systemGray5).opacity(0.7))
         .overlay(alignment: .top) { Divider() }
+        .spokenRow("\(monthFullName(group.month, year: group.year)) totals",
+                   SpokenStats.line(totalsCells(group.monthlyTotals, games: group.games.map(\.game), isPitcher: true)))
     }
 }
 
@@ -1763,18 +1833,18 @@ private struct PitchingScrollableMonthTotalsRow: View {
         // "—" when a game's decision is unknown (balldontlie didn't ship it).
         let wl = UnknownRule.winLoss(games).map { "\($0.w)-\($0.l)" } ?? "—"
         HStack(spacing: 0) {
-            Text(wl)  .frame(width: PitchingGameColumn.dec, alignment: .center).monospacedDigit().padding(.horizontal, 2)
-            Text(formatIP(m.ip))     .frame(width: PitchingGameColumn.ip,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.h))     .frame(width: PitchingGameColumn.h,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.r))     .frame(width: PitchingGameColumn.r,   alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.er))    .frame(width: PitchingGameColumn.er,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.bb))    .frame(width: PitchingGameColumn.bb,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.so))    .frame(width: PitchingGameColumn.so,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.hr))    .frame(width: PitchingGameColumn.hr,  alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
-            Text(formatInt(m.hbp))   .frame(width: PitchingGameColumn.hbp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(wl)  .columnWidth(PitchingGameColumn.dec, alignment: .center).monospacedDigit().padding(.horizontal, 2)
+            Text(formatIP(m.ip))     .columnWidth(PitchingGameColumn.ip, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.h))     .columnWidth(PitchingGameColumn.h, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.r))     .columnWidth(PitchingGameColumn.r, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.er))    .columnWidth(PitchingGameColumn.er, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.bb))    .columnWidth(PitchingGameColumn.bb, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.so))    .columnWidth(PitchingGameColumn.so, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.hr))    .columnWidth(PitchingGameColumn.hr, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+            Text(formatInt(m.hbp))   .columnWidth(PitchingGameColumn.hbp, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
             // ERA from this month's ER × 9 / IP only — not cumulative.
             Text(format2(m.era))
-                .frame(width: PitchingGameColumn.era, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
+                .columnWidth(PitchingGameColumn.era, alignment: .trailing).monospacedDigit().padding(.horizontal, 2)
         }
         .font(.caption.weight(.semibold))
         .padding(.trailing, 12)
@@ -2040,6 +2110,8 @@ private struct SeriesSectionLabel: View {
         .padding(.leading, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: seriesLabelHeight)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -2048,6 +2120,8 @@ private struct SeriesSectionLabel: View {
 private enum PostseasonGameColumn {
     static let game:   CGFloat = 58
     static let result: CGFloat = 50
+    static let columns = game + result
+    static let padding: CGFloat = 2 * 4 + 12
 }
 
 /// "vs NYY" / "@ PHI" from a postseason line: the opponent's full name
@@ -2064,14 +2138,23 @@ private func postseasonOpponentLabel(_ line: PostseasonGameLine) -> some View {
     }
 }
 
+/// "World Series Game 3, October 27, at Los Angeles Dodgers, won 6 and 5".
+private func postseasonSpokenGame(_ line: PostseasonGameLine) -> String {
+    let result = line.resultLabel.hasPrefix("W ") ? "won " + SpokenStats.record(String(line.resultLabel.dropFirst(2)))
+        : line.resultLabel.hasPrefix("L ") ? "lost " + SpokenStats.record(String(line.resultLabel.dropFirst(2))) : line.resultLabel
+    return [line.seriesGameLabel, SpokenStats.game(date: line.date, homeAway: line.homeAway,
+                                                   opponent: line.opponentName ?? SpokenStats.club(line.opponent)), result]
+        .filter { $0 != "—" }.joined(separator: ", ")
+}
+
 /// The frozen Date / Opp cells — the regular log's pane at its widths.
 private func postseasonFrozenCells(_ line: PostseasonGameLine) -> some View {
     HStack(spacing: 0) {
         Text(formatGameDate(line.date))
-            .frame(width: BattingGameColumn.date, alignment: .leading)
+            .columnWidth(BattingGameColumn.date, alignment: .leading)
             .monospacedDigit()
         postseasonOpponentLabel(line)
-            .frame(width: BattingGameColumn.opp, alignment: .leading)
+            .columnWidth(BattingGameColumn.opp, alignment: .leading)
     }
     .font(.caption)
     .padding(.leading, 12)
@@ -2084,10 +2167,10 @@ private func postseasonGameCells(_ line: PostseasonGameLine) -> some View {
     // One HStack, not a Group: a Group would pad and paint each cell separately.
     HStack(spacing: 0) {
         Text(line.seriesGameLabel)
-            .frame(width: PostseasonGameColumn.game, alignment: .leading)
+            .columnWidth(PostseasonGameColumn.game, alignment: .leading)
             .padding(.horizontal, 2)
         Text(line.resultLabel)
-            .frame(width: PostseasonGameColumn.result, alignment: .leading)
+            .columnWidth(PostseasonGameColumn.result, alignment: .leading)
             .foregroundStyle(line.result == "W" ? Color.green : line.result == "L" ? Color.red : .secondary)
             .monospacedDigit()
             .padding(.horizontal, 2)
@@ -2107,13 +2190,16 @@ private struct PostseasonBattingGameTable: View {
                 ForEach(Array(series.enumerated()), id: \.offset) { sIdx, s in
                     if sIdx > 0 { Divider() }
                     SeriesSectionLabel(title: s.title, state: s.record?.summary)
-                    BattingFrozenHeader()
+                    BattingFrozenHeader().accessibilityHidden(true)
                     Divider()
                     ForEach(Array(s.rows.enumerated()), id: \.element.id) { idx, row in
                         postseasonFrozenCells(row.line)
+                            .spokenRow(postseasonSpokenGame(row.line), SpokenStats.line(battingGameCells(row.line.asGameLog, .init(avg: row.avg, obp: row.obp, slg: row.slg, ops: row.ops))))
                         if idx != s.rows.indices.last { Divider().opacity(0.25) }
                     }
                     postseasonSubtotalFrozen(s.shortName)
+                        .spokenRow("\(s.shortName) totals, \(SpokenStats.phrase("G", String(s.rows.count)) ?? "")",
+                                   SpokenStats.line(totalsCells(s.totals, games: s.rows.map { $0.line.asGameLog }, isPitcher: false)))
                 }
             }
             .frame(width: gameLogFrozenPaneWidth)
@@ -2122,7 +2208,8 @@ private struct PostseasonBattingGameTable: View {
 
             // The regular log's own header, row and monthly-totals row,
             // unchanged, with the two postseason cells in front.
-            ScrollView(.horizontal, showsIndicators: false) {
+            FilledColumns(columns: BattingGameColumn.columns + PostseasonGameColumn.columns,
+                          padding: BattingGameColumn.padding + PostseasonGameColumn.padding) {
                 VStack(spacing: 0) {
                     ForEach(Array(series.enumerated()), id: \.offset) { sIdx, s in
                         if sIdx > 0 { Divider() }
@@ -2149,6 +2236,7 @@ private struct PostseasonBattingGameTable: View {
                     }
                 }
             }
+            .accessibilityHidden(true)      // read with each game
         }
     }
 }
@@ -2162,20 +2250,24 @@ private struct PostseasonPitchingGameTable: View {
                 ForEach(Array(series.enumerated()), id: \.offset) { sIdx, s in
                     if sIdx > 0 { Divider() }
                     SeriesSectionLabel(title: s.title, state: s.record?.summary)
-                    PitchingFrozenHeader()
+                    PitchingFrozenHeader().accessibilityHidden(true)
                     Divider()
                     ForEach(Array(s.rows.enumerated()), id: \.element.id) { idx, row in
                         postseasonFrozenCells(row.line)
+                            .spokenRow(postseasonSpokenGame(row.line), SpokenStats.line(pitchingGameCells(row.line.asGameLog, era: row.era)))
                         if idx != s.rows.indices.last { Divider().opacity(0.25) }
                     }
                     postseasonSubtotalFrozen(s.shortName)
+                        .spokenRow("\(s.shortName) totals, \(SpokenStats.phrase("G", String(s.rows.count)) ?? "")",
+                                   SpokenStats.line(totalsCells(s.totals, games: s.rows.map { $0.line.asGameLog }, isPitcher: true)))
                 }
             }
             .frame(width: gameLogFrozenPaneWidth)
             .background(Rectangle().fill(.ultraThinMaterial).shadow(color: .black.opacity(0.08), radius: 4, x: 2, y: 0))
             .zIndex(1)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            FilledColumns(columns: PitchingGameColumn.columns + PostseasonGameColumn.columns,
+                          padding: PitchingGameColumn.padding + PostseasonGameColumn.padding) {
                 VStack(spacing: 0) {
                     ForEach(Array(series.enumerated()), id: \.offset) { sIdx, s in
                         if sIdx > 0 { Divider() }
@@ -2199,6 +2291,7 @@ private struct PostseasonPitchingGameTable: View {
                     }
                 }
             }
+            .accessibilityHidden(true)      // read with each game
         }
     }
 }
@@ -2237,8 +2330,8 @@ private func postseasonSubtotalFrozen(_ name: String) -> some View {
 private func postseasonSubtotalCells(games: Int) -> some View {
     // One HStack, not a Group: a Group would pad and paint each cell separately.
     HStack(spacing: 0) {
-        Text("\(games) G").frame(width: PostseasonGameColumn.game, alignment: .leading).padding(.horizontal, 2)
-        Text("").frame(width: PostseasonGameColumn.result, alignment: .leading).padding(.horizontal, 2)
+        Text("\(games) G").columnWidth(PostseasonGameColumn.game, alignment: .leading).padding(.horizontal, 2)
+        Text("").columnWidth(PostseasonGameColumn.result, alignment: .leading).padding(.horizontal, 2)
     }
     .font(.caption.weight(.semibold))
     .padding(.leading, 12)
@@ -2250,8 +2343,8 @@ private func postseasonSubtotalCells(games: Int) -> some View {
 private var postseasonGameHeaderCells: some View {
     // One HStack, not a Group: a Group would pad and paint each cell separately.
     HStack(spacing: 0) {
-        Text("Game")  .frame(width: PostseasonGameColumn.game,   alignment: .leading).padding(.horizontal, 2)
-        Text("Result").frame(width: PostseasonGameColumn.result, alignment: .leading).padding(.horizontal, 2)
+        Text("Game")  .columnWidth(PostseasonGameColumn.game, alignment: .leading).padding(.horizontal, 2)
+        Text("Result").columnWidth(PostseasonGameColumn.result, alignment: .leading).padding(.horizontal, 2)
     }
     .font(.caption.weight(.semibold))
     .foregroundStyle(.secondary)

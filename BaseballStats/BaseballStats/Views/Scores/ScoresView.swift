@@ -649,6 +649,7 @@ struct ScoresView: View {
                 content
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+            .background(ScreenBackground())
             .navigationTitle("Scores")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1714,10 +1715,10 @@ private struct FinalGameCard: View {
         if typeSize.isAccessibilitySize {
             return AnyView(LargeTextLinescore(
                 innings: inningCount,
-                away: .init(label: game.shortCode(game.teams.away.team),
+                away: .init(label: game.shortCode(game.teams.away.team), club: game.teams.away.team.name,
                             runs: (1...inningCount).map { i in cell(innings.first(where: { $0.num == i })?.away?.runs) },
                             totals: [cell(totals?.away?.runs), cell(totals?.away?.hits), cell(totals?.away?.errors)]),
-                home: .init(label: game.shortCode(game.teams.home.team),
+                home: .init(label: game.shortCode(game.teams.home.team), club: game.teams.home.team.name,
                             runs: (1...inningCount).map { i in cell(innings.first(where: { $0.num == i })?.home?.runs) },
                             totals: [cell(totals?.home?.runs), cell(totals?.home?.hits), cell(totals?.home?.errors)])))
         }
@@ -1727,6 +1728,7 @@ private struct FinalGameCard: View {
                         innings: (1...inningCount).map { String($0) },
                         totals: ["R", "H", "E"],
                         isHeader: true)
+                    .accessibilityHidden(true)
                 lineRow(label: linescoreLabel(for: game.teams.away, isHome: false),
                         innings: (1...inningCount).map { i in
                             cell(innings.first(where: { $0.num == i })?.away?.runs)
@@ -1737,6 +1739,9 @@ private struct FinalGameCard: View {
                             cell(totals?.away?.errors),
                         ],
                         isHeader: false)
+                    .spokenRow(game.teams.away.team.name, SpokenStats.linescore(
+                        runs: (1...inningCount).map { i in cell(innings.first(where: { $0.num == i })?.away?.runs) },
+                        totals: [cell(totals?.away?.runs), cell(totals?.away?.hits), cell(totals?.away?.errors)]))
                 lineRow(label: linescoreLabel(for: game.teams.home, isHome: true),
                         innings: (1...inningCount).map { i in
                             cell(innings.first(where: { $0.num == i })?.home?.runs)
@@ -1747,6 +1752,9 @@ private struct FinalGameCard: View {
                             cell(totals?.home?.errors),
                         ],
                         isHeader: false)
+                    .spokenRow(game.teams.home.team.name, SpokenStats.linescore(
+                        runs: (1...inningCount).map { i in cell(innings.first(where: { $0.num == i })?.home?.runs) },
+                        totals: [cell(totals?.home?.runs), cell(totals?.home?.hits), cell(totals?.home?.errors)]))
             }
         })
     }

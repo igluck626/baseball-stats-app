@@ -214,6 +214,8 @@ struct LinescoreColumns: Equatable {
 struct LargeTextLinescore: View {
     struct Side {
         let label: String
+        /// The club's name for VoiceOver.
+        let club: String
         let runs: [String]
         let totals: [String]
     }
@@ -225,8 +227,10 @@ struct LargeTextLinescore: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(" ").accessibilityHidden(true)
-                Text(away.label)
-                Text(home.label)
+                ForEach([away, home], id: \.label) { side in
+                    Text(side.label)
+                        .spokenRow(side.club, SpokenStats.linescore(runs: side.runs, totals: side.totals))
+                }
             }
             .fontWeight(.semibold)
             .lineLimit(1)
@@ -240,6 +244,7 @@ struct LargeTextLinescore: View {
                 .lineLimit(1)
                 .fixedSize()
             }
+            .accessibilityHidden(true)      // read with each club
         }
         .font(.caption)
     }
@@ -286,10 +291,8 @@ struct LargeTextStatTable: View {
         /// One more cell after the numbers (a season's awards).
         var trailing: AnyView? = nil
 
-        /// "AB 4, R 1, H 2" — VoiceOver's reading of the numbers.
-        var spoken: String {
-            cells.filter { !$0.value.isEmpty }.map { "\($0.stat) \($0.value)" }.joined(separator: ", ")
-        }
+        /// "4 at bats, 1 run, 2 hits" — VoiceOver's reading of the numbers.
+        var spoken: String { SpokenStats.line(cells) }
     }
     let rows: [Row]
     @ScaledMetric(relativeTo: .caption) private var swatchHeight: CGFloat = 14

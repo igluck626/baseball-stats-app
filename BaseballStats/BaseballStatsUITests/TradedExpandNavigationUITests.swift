@@ -81,7 +81,8 @@ final class TradedExpandNavigationUITests: XCTestCase {
     }
 
     private func openResult(_ app: XCUIApplication) {
-        let result = app.staticTexts["Luis Arraez"].firstMatch
+        // The row is one button: "Luis Arraez, 1B · Philadelphia Phillies, 2019-2026".
+        let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Luis Arraez'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 30), "no search result")
         result.tap()
     }

@@ -85,6 +85,18 @@ struct StaleAnswerTests {
         #expect(vm.isLoading == false)
     }
 
+    /// Moonlight Graham's 1905: a 404, or an empty list, leaves no splits table of dashes.
+    @Test func aSeasonWithoutGameLogsShowsNoSplits() async throws {
+        for (status, body, shows) in [(404, "{}", false), (200, #"{"player_id": 1, "season": 2019, "games": []}"#, false),
+                                      (200, #"{"player_id": 1, "season": 2019, "games": [{"game_id": "g"}]}"#, true)] {
+            StubRoutes.route = { _ in (0, status, body) }
+            let vm = GameLogsViewModel(player: try player(1, "A"), isPitcher: false, api: APIClient(session: stubbedSession()))
+            #expect(vm.showsSplits, "still to load")
+            await vm.load()
+            #expect(vm.showsSplits == shows, "\(status) \(body)")
+        }
+    }
+
     @Test func standingsKeepTheYearOnTheMenu() async throws {
         StubRoutes.route = { url in
             guard url.path.contains("/teams/standings") else { return (0, 404, "{}") }

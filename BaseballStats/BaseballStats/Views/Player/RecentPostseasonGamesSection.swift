@@ -105,9 +105,11 @@ struct RecentPostseasonGamesSection: View {
     }
 
     private func table<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        // The Game column stands where the window's G column does.
+        FilledColumns(columns: SplitsLayout.columns(isPitcher: isPitcher) - SplitsLayout.g + Self.gameWidth,
+                      padding: SplitsLayout.padding(isPitcher: isPitcher)) {
             VStack(spacing: 0) {
-                header
+                header.accessibilityHidden(true)
                 Divider()
                 rows()
             }
@@ -119,7 +121,7 @@ struct RecentPostseasonGamesSection: View {
     @ViewBuilder
     private var header: some View {
         HStack(spacing: 0) {
-            Text("Game").frame(width: Self.gameWidth, alignment: .leading).padding(.horizontal, 2)
+            Text("Game").columnWidth(Self.gameWidth, alignment: .leading).padding(.horizontal, 2)
             if isPitcher {
                 ForEach([("IP", SplitsLayout.ip), ("H", SplitsLayout.h), ("R", SplitsLayout.r), ("ER", SplitsLayout.er),
                          ("BB", SplitsLayout.bb), ("SO", SplitsLayout.so), ("HR", SplitsLayout.hr),
@@ -155,7 +157,12 @@ struct RecentPostseasonGamesSection: View {
             }
             .font(.caption)
             .frame(height: SplitsLayout.rowHeight)
+            .spokenRow(l.seriesGameLabel, spokenStats(s))
         }
+    }
+
+    private func spokenStats(_ s: WindowSnapshot) -> String {
+        SpokenStats.line(s.splitCells(isPitcher: isPitcher).filter { $0.stat != "G" })
     }
 
     private func pitchingRows(_ lines: [PostseasonPitchingGameLine]) -> some View {
@@ -173,6 +180,7 @@ struct RecentPostseasonGamesSection: View {
             }
             .font(.caption)
             .frame(height: SplitsLayout.rowHeight)
+            .spokenRow(l.seriesGameLabel, spokenStats(.computePitching(games: [l.asGameLog])))
         }
     }
 
@@ -180,13 +188,13 @@ struct RecentPostseasonGamesSection: View {
         Text(label)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-            .frame(width: Self.gameWidth, alignment: .leading)
+            .columnWidth(Self.gameWidth, alignment: .leading)
             .padding(.horizontal, 2)
     }
 
     private func cell(_ text: String, width: CGFloat) -> some View {
         Text(text)
-            .frame(width: width, alignment: .trailing)
+            .columnWidth(width, alignment: .trailing)
             .monospacedDigit()
             .padding(.horizontal, 2)
     }

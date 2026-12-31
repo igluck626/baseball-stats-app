@@ -160,7 +160,7 @@ struct RecentGamesSection: View {
     /// view, so there's no frozen "Last N" left pane — column headers
     /// on top, single stat row beneath.
     private func statsTable(for snapshot: WindowSnapshot) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        FilledColumns(columns: SplitsLayout.columns(isPitcher: isPitcher), padding: SplitsLayout.padding(isPitcher: isPitcher)) {
             VStack(spacing: 0) {
                 scrollableHeader
                 Divider()
@@ -169,6 +169,7 @@ struct RecentGamesSection: View {
         }
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .spokenRow(window.label + " games", SpokenStats.line(snapshot.splitCells(isPitcher: isPitcher)))
     }
 
     @ViewBuilder
@@ -206,7 +207,7 @@ struct RecentGamesSection: View {
 
     private func headerCell(_ label: String, width: CGFloat) -> some View {
         Text(label)
-            .frame(width: width, alignment: .trailing)
+            .columnWidth(width, alignment: .trailing)
             .padding(.horizontal, 2)
     }
 
@@ -244,7 +245,7 @@ struct RecentGamesSection: View {
 
     private func statCell(_ text: String, width: CGFloat) -> some View {
         Text(text)
-            .frame(width: width, alignment: .trailing)
+            .columnWidth(width, alignment: .trailing)
             .monospacedDigit()
             .padding(.horizontal, 2)
     }

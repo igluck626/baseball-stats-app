@@ -1031,6 +1031,7 @@ struct BoxScoreView: View {
         // The bars' height over the scroll view, where reading starts. Read on
         // the reader, not the ScrollView: there it, too, moved the glass pixels.
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { cardTops.inset = $0 }
+        .background(ScreenBackground())
         .navigationTitle(navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: vm.game.gamePk) {
@@ -1432,10 +1433,10 @@ struct BoxScoreView: View {
             if typeSize.isAccessibilitySize {
                 LargeTextLinescore(
                     innings: inningCount,
-                    away: .init(label: vm.game.shortCode(vm.game.teams.away.team),
+                    away: .init(label: vm.game.shortCode(vm.game.teams.away.team), club: vm.game.teams.away.team.name,
                                 runs: (1...inningCount).map { i in cellValue(innings.first(where: { $0.num == i })?.away?.runs) },
                                 totals: [cellValue(totals?.away?.runs), cellValue(totals?.away?.hits), cellValue(totals?.away?.errors)]),
-                    home: .init(label: vm.game.shortCode(vm.game.teams.home.team),
+                    home: .init(label: vm.game.shortCode(vm.game.teams.home.team), club: vm.game.teams.home.team.name,
                                 runs: (1...inningCount).map { i in cellValue(innings.first(where: { $0.num == i })?.home?.runs) },
                                 totals: [cellValue(totals?.home?.runs), cellValue(totals?.home?.hits), cellValue(totals?.home?.errors)]))
             } else {
@@ -1443,6 +1444,7 @@ struct BoxScoreView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     linescoreRow(label: "", cells: (1...inningCount).map { String($0) },
                                  totals: ["R", "H", "E"], bold: true, secondary: true, cols: cols)
+                        .accessibilityHidden(true)
                     Divider()
                     linescoreRow(
                         label: vm.game.shortCode(vm.game.teams.away.team),
@@ -1456,6 +1458,8 @@ struct BoxScoreView: View {
                         ],
                         bold: false, secondary: false, cols: cols
                     )
+                    .spokenRow(vm.game.teams.away.team.name,
+                               spokenLinescore((1...inningCount).map { i in cellValue(innings.first(where: { $0.num == i })?.away?.runs) }, totals?.away))
                     linescoreRow(
                         label: vm.game.shortCode(vm.game.teams.home.team),
                         cells: (1...inningCount).map { i in
@@ -1468,6 +1472,8 @@ struct BoxScoreView: View {
                         ],
                         bold: false, secondary: false, cols: cols
                     )
+                    .spokenRow(vm.game.teams.home.team.name,
+                               spokenLinescore((1...inningCount).map { i in cellValue(innings.first(where: { $0.num == i })?.home?.runs) }, totals?.home))
                 }
                 .padding(.horizontal, 4)
             }
@@ -1505,6 +1511,10 @@ struct BoxScoreView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+    }
+
+    private func spokenLinescore(_ cells: [String], _ totals: InningTotals?) -> String {
+        SpokenStats.linescore(runs: cells, totals: [cellValue(totals?.runs), cellValue(totals?.hits), cellValue(totals?.errors)])
     }
 
     private func linescoreRow(label: String, cells: [String], totals: [String],
@@ -1770,21 +1780,21 @@ struct BoxScoreView: View {
         // triple prints one line and not an empty second. Read it beside this.
         if rows.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("BATTING").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                Text("BATTING").font(.caption.weight(.bold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                 Text("Not recorded for this game.")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
         VStack(alignment: .leading, spacing: 4) {
-            Text("BATTING").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            Text("BATTING").font(.caption.weight(.bold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             if typeSize.isAccessibilitySize {
                 LargeTextStatTable(rows: rows.map { largeBattingRow($0, tint: tint, currentBatterId: currentBatterId) }
                                          + [largeBattingTotals(rows)])
             } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
-                    battingHeader(cols)
+                    battingHeader(cols).accessibilityHidden(true)
                     Divider().opacity(0.4)
                     ForEach(rows, id: \.person.id) { player in
                         battingRow(
@@ -1793,6 +1803,7 @@ struct BoxScoreView: View {
                     }
                     Divider().opacity(0.6)
                     battingTotalsRow(rows: rows, cols: cols)
+                        .spokenRow("Totals", largeBattingTotals(rows).spoken)
                 }
             }
             }
@@ -2056,6 +2067,8 @@ struct BoxScoreView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .spokenLabel([p.person.fullName, p.position?.abbreviation, isCurrent ? "now batting" : nil].compactMap { $0 }.joined(separator: ", "),
+                     largeBattingRow(p, tint: tint, currentBatterId: nil).spoken)
     }
 
     /// "Notable" highlights below the batting table — 2B / 3B / HR
@@ -2164,7 +2177,7 @@ struct BoxScoreView: View {
             team.players["ID\(id)"]
         }
         return VStack(alignment: .leading, spacing: 4) {
-            Text("PITCHING").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            Text("PITCHING").font(.caption.weight(.bold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             if rows.isEmpty {
                 // SAY IT, don't just stop. A few hundred games before 1910
                 // record only one side's pitching, and rendering the column
@@ -2185,13 +2198,14 @@ struct BoxScoreView: View {
             } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
-                    pitchingHeader(cols)
+                    pitchingHeader(cols).accessibilityHidden(true)
                     Divider().opacity(0.4)
                     ForEach(rows, id: \.person.id) { player in
                         pitchingRow(player, cols: cols)
                     }
                     Divider().opacity(0.6)
                     pitchingTotalsRow(rows: rows, cols: cols)
+                        .spokenRow("Totals", largePitchingTotals(rows, pitchCount: cols.pitching.pc > 0).spoken)
                 }
             }
             }
@@ -2245,6 +2259,8 @@ struct BoxScoreView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .spokenLabel([p.person.fullName, decisionTag.map(SpokenStats.decision)].compactMap { $0 }.joined(separator: ", "),
+                     largePitchingRow(p, pitchCount: cols.pitching.pc > 0).spoken)
     }
 
     /// "5.2" → "5.2"; "1" → "1.0"; "" → "—". Box-score IPs lacking
