@@ -179,7 +179,11 @@ struct BDLPlayerStat: Codable, Hashable {
     ///
     /// We surface it as `String?` so the pitcher rows preserve their
     /// original baseball-notation form for downstream conversion via
-    /// `parseInningsString`; batter rows collapse to `nil`. The custom
+    /// `parseInningsString`; batter rows collapse to `nil`.
+    ///   • A pitcher who got nobody out ALSO ships `0` (Int). The rest of
+    ///     the row tells him from a batter: he comes through as `"0.0"`.
+    ///
+    /// nil means "didn't pitch" everywhere downstream. The custom
     /// `init(from:)` below handles all three encodings.
     let ip: String?
     let pHits: Int?
@@ -195,6 +199,8 @@ struct BDLPlayerStat: Codable, Hashable {
     let holds: Int?
     let pitchCount: Int?
     let gamesStarted: Int?
+    let battersFaced: Int?
+    let pitchingHbp: Int?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -220,21 +226,6 @@ struct BDLPlayerStat: Codable, Hashable {
         self.sacFlies         = try c.decodeIfPresent(Int.self,    forKey: .sacFlies)
         self.plateAppearances = try c.decodeIfPresent(Int.self,    forKey: .plateAppearances)
 
-        // ip — try String first (pitcher rows), then Int / Double
-        // (batter rows often ship 0). A numeric 0 collapses to nil
-        // since "no innings" is a stronger signal than "0.0". Any
-        // non-zero numeric (shouldn't happen, but defensive) gets
-        // stringified so `parseInningsString` can handle it.
-        if let s = try? c.decode(String.self, forKey: .ip) {
-            self.ip = s.isEmpty ? nil : s
-        } else if let i = try? c.decode(Int.self, forKey: .ip) {
-            self.ip = i == 0 ? nil : String(i)
-        } else if let d = try? c.decode(Double.self, forKey: .ip) {
-            self.ip = d == 0 ? nil : String(d)
-        } else {
-            self.ip = nil
-        }
-
         self.pHits        = try c.decodeIfPresent(Int.self,    forKey: .pHits)
         self.pRuns        = try c.decodeIfPresent(Int.self,    forKey: .pRuns)
         self.er           = try c.decodeIfPresent(Int.self,    forKey: .er)
@@ -248,6 +239,25 @@ struct BDLPlayerStat: Codable, Hashable {
         self.holds        = try c.decodeIfPresent(Int.self,    forKey: .holds)
         self.pitchCount   = try c.decodeIfPresent(Int.self,    forKey: .pitchCount)
         self.gamesStarted = try c.decodeIfPresent(Int.self,    forKey: .gamesStarted)
+        self.battersFaced = try c.decodeIfPresent(Int.self,    forKey: .battersFaced)
+        self.pitchingHbp  = try c.decodeIfPresent(Int.self,    forKey: .pitchingHbp)
+
+        // ip — try String first (pitcher rows), then Int / Double. A numeric
+        // 0 is a batter's row, or a pitcher who recorded no out: the latter
+        // when the line shows a batter faced, a pitch, or anything he allowed
+        // (the server's `_pitching_line_evidence`, plus a decision).
+        let pitched = [battersFaced, pitchCount, pHits, pRuns, pBb, pK, pitchingHbp,
+                       wins, losses, saves].contains { ($0 ?? 0) > 0 }
+        let zero = pitched ? "0.0" : nil
+        if let s = try? c.decode(String.self, forKey: .ip) {
+            self.ip = s.isEmpty ? nil : s
+        } else if let i = try? c.decode(Int.self, forKey: .ip) {
+            self.ip = i == 0 ? zero : String(i)
+        } else if let d = try? c.decode(Double.self, forKey: .ip) {
+            self.ip = d == 0 ? zero : String(d)
+        } else {
+            self.ip = nil
+        }
     }
 }
 

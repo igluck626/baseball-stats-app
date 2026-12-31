@@ -1269,6 +1269,11 @@ private func bdlStatIsPitcher(_ s: BDLPlayerStat) -> Bool {
     s.ip != nil
 }
 
+/// The pitcher's name and his line, to spot one appearance listed twice.
+private func pitchingLineKey(_ s: BDLPlayerStat) -> [String] {
+    [s.player.fullName, s.ip ?? ""] + [s.pHits, s.pRuns, s.er, s.pBb, s.pK, s.pitchCount].map { String($0 ?? 0) }
+}
+
 private func buildBoxScoreTeam(
     team: BDLTeam,
     stats: [BDLPlayerStat],
@@ -1403,8 +1408,12 @@ private func buildBoxScoreTeam(
     let lineupPitcherSet = Set(lineupPitcherIds)
 
     var seenPitchers = lineupPitcherSet
+    // balldontlie can list one man under two ids, the same line on both
+    // (Halvorsen 2026-06-15): keep the row that counts his batters faced.
+    let counted = Set(stats.filter { $0.battersFaced != nil }.map(pitchingLineKey))
     let extraPitcherIds: [Int] = stats.compactMap { s in
         guard s.ip != nil else { return nil }
+        if s.battersFaced == nil, counted.contains(pitchingLineKey(s)) { return nil }
         let pid = s.player.id
         guard seenPitchers.insert(pid).inserted else { return nil }
         return pid

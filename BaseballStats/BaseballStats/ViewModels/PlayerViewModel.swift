@@ -117,7 +117,8 @@ struct BoxPitchingLine: Hashable {
     /// above is then a placeholder, and the merged record shows "—".
     var unknown: Set<String> = []
 
-    var appeared: Bool { IP > 0 }
+    /// A pitcher who got nobody out still pitched.
+    var appeared: Bool { IP > 0 || H > 0 || R > 0 || BB > 0 || SO > 0 }
 
     mutating func add(_ o: BoxPitchingLine) {
         games += o.games
@@ -987,11 +988,10 @@ final class PlayerViewModel: ObservableObject {
     nonisolated static func bdlPitchingLine(_ s: BDLPlayerStat) -> BoxPitchingLine? {
         // BDL's per-game `ip` is a baseball-notation string ("5.2"
         // = 5⅔, "0.1" = ⅓), NOT a decimal — parse to true decimal
-        // before any arithmetic. Skip the row when the pitcher
-        // didn't record an out (empty string or "0.0").
+        // before any arithmetic. "0.0" is a pitcher who recorded
+        // no out: his hits, walks and runs still count.
         guard let ipStr = s.ip, !ipStr.isEmpty else { return nil }
         let ip = Self.parseInningsString(ipStr)
-        guard ip > 0 else { return nil }
         return BoxPitchingLine(
             games: 1,
             IP:    ip,
