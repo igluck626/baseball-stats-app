@@ -4,7 +4,8 @@
 //
 //  Standings tab — year picker + AL / NL / WC segmented control + the
 //  division cards (E, C, W) for the league tabs or a single wildcard
-//  card for WC. Each team row carries the live MLB Stats API fields
+//  card for WC. An iPad or an unfolded Duo shows the AL and the NL side by
+//  side, so its control only picks divisions or wild card. Each team row carries the live MLB Stats API fields
 //  (streak, L10, home/away, run differential, clinch indicators, magic
 //  number) inside a horizontally scrolling tail beyond the fixed
 //  Team / W / L columns.
@@ -39,6 +40,9 @@ struct StandingsView: View {
     @EnvironmentObject private var navigation: AppNavigation
     /// Forwarded to the bracket's series sheet for its box scores.
     @EnvironmentObject private var liveStore: LiveGameStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The postseason bracket and when the tab opens on it (`standingsDefault`).
     @StateObject private var bracketVM = LiveBracketViewModel()
     /// This view's bracket view model has resolved its season (see
@@ -123,6 +127,7 @@ struct StandingsView: View {
                 SeriesGamesSheet(slot: slot, navigation: navigation, liveStore: liveStore)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stack.width = $0 }
         // The window keeps this path across a resize or a fold (see SceneState).
         .scenePathPersistence(stack, key: "standings")
         .task {
@@ -270,16 +275,31 @@ struct StandingsView: View {
     private func applyFavoriteLeagueIfNeeded() {
         guard !stack.didApplyFavoriteLeague else { return }
         stack.didApplyFavoriteLeague = true
-        guard let league = viewModel.favoriteLeagueDivision?.league else { return }
-        stack.league = (league == "NL") ? .nl : .al
+        guard viewModel.favoriteLeagueDivision != nil else { return }
+        stack.league = favoriteLeague
     }
 
-    /// The favorite team's division code for a given league tab, or nil
-    /// when the favorite isn't in that league — used to float their
-    /// division to the top of the table.
+    private var favoriteLeague: TabSelection { viewModel.favoriteLeagueDivision?.league == "NL" ? .nl : .al }
+
+    /// The division to float to the top of a league's table: the favorite team's,
+    /// or nil when the favorite isn't in that league. Side by side it floats in
+    /// both, so East still sits beside East.
     private func favoriteDivision(inLeague league: String) -> String? {
-        guard let fav = viewModel.favoriteLeagueDivision, fav.league == league else { return nil }
+        guard let fav = viewModel.favoriteLeagueDivision, twoLeagues || fav.league == league else { return nil }
         return fav.division
+    }
+
+    /// The AL beside the NL (see `SideBySide`).
+    private var twoLeagues: Bool {
+        SideBySide.twoPanes(width: stack.width,
+                            regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                            accessibilityText: typeSize.isAccessibilitySize)
+    }
+
+    /// Two tables in one row, or one above the other.
+    private func pair<Content: View>(@ViewBuilder _ tables: () -> Content) -> some View {
+        let layout = twoLeagues ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 16))
+        return layout { tables() }
     }
 
     // MARK: - Content
@@ -303,50 +323,29 @@ struct StandingsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 // Two short tables need no picker, and some years had three leagues.
-                if viewModel.leagueTables.isEmpty { tabPicker }
+                if viewModel.leagueTables.isEmpty { tabPicker.frame(maxWidth: twoLeagues ? 400 : nil) }
                 if viewModel.showsBracketLink { bracketLink }
                 Group {
                     if !viewModel.leagueTables.isEmpty {
-                        ForEach(viewModel.leagueTables) { table in
-                            LeagueTable(
-                                buckets: [LeagueTable.wholeLeague: table.teams],
-                                leagueLabel: table.name,
-                                isHistorical: true,
-                                adjustments: [:],
-                                adjustedGB: [:],
-                                wildcardContenders: [],
-                                favoriteCode: viewModel.favoriteLahmanCode
-                            )
+                        let tables = viewModel.leagueTables
+                        ForEach(Array(stride(from: 0, to: tables.count, by: 2)), id: \.self) { i in
+                            pair {
+                                ForEach(tables[i..<min(i + 2, tables.count)]) { seasonTable($0, paired: twoLeagues && tables.count > 1) }
+                                // A third league keeps its half rather than the whole width.
+                                if twoLeagues, tables.count > 1, i + 1 == tables.count {
+                                    Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                                }
+                            }
+                        }
+                    } else if stack.league == .wc {
+                        wildcardContent
+                    } else if twoLeagues {
+                        pair {
+                            leagueTable("AL")
+                            leagueTable("NL")
                         }
                     } else {
-                        switch stack.league {
-                        case .al:
-                            LeagueTable(
-                                buckets: viewModel.alStandings,
-                                leagueLabel: "AL",
-                                isHistorical: isHistoricalView,
-                                adjustments: viewModel.todayAdjustments,
-                                adjustedGB: viewModel.adjustedGB,
-                                recentForm: viewModel.recentForm,
-                                wildcardContenders: viewModel.alWildcard,
-                                favoriteCode: viewModel.favoriteLahmanCode,
-                                favoriteDivision: favoriteDivision(inLeague: "AL")
-                            )
-                        case .nl:
-                            LeagueTable(
-                                buckets: viewModel.nlStandings,
-                                leagueLabel: "NL",
-                                isHistorical: isHistoricalView,
-                                adjustments: viewModel.todayAdjustments,
-                                adjustedGB: viewModel.adjustedGB,
-                                recentForm: viewModel.recentForm,
-                                wildcardContenders: viewModel.nlWildcard,
-                                favoriteCode: viewModel.favoriteLahmanCode,
-                                favoriteDivision: favoriteDivision(inLeague: "NL")
-                            )
-                        case .wc:
-                            wildcardContent
-                        }
+                        leagueTable(stack.league.rawValue)
                     }
                 }
                 if let legend = standingsLegendText(shownTeams, divisionTables: stack.league != .wc) {
@@ -374,6 +373,36 @@ struct StandingsView: View {
             .padding(.vertical, 12)
         }
         .refreshable { await viewModel.refresh() }
+    }
+
+    private func leagueTable(_ league: String) -> some View {
+        let isAL = league == "AL"
+        return LeagueTable(
+            buckets: isAL ? viewModel.alStandings : viewModel.nlStandings,
+            leagueLabel: league,
+            isHistorical: isHistoricalView,
+            adjustments: viewModel.todayAdjustments,
+            adjustedGB: viewModel.adjustedGB,
+            recentForm: viewModel.recentForm,
+            wildcardContenders: isAL ? viewModel.alWildcard : viewModel.nlWildcard,
+            favoriteCode: viewModel.favoriteLahmanCode,
+            favoriteDivision: favoriteDivision(inLeague: league),
+            paired: twoLeagues
+        )
+    }
+
+    /// A season before divisions: a league's teams in one table.
+    private func seasonTable(_ table: StandingsViewModel.LeagueStandings, paired: Bool) -> some View {
+        LeagueTable(
+            buckets: [LeagueTable.wholeLeague: table.teams],
+            leagueLabel: table.name,
+            isHistorical: true,
+            adjustments: [:],
+            adjustedGB: [:],
+            wildcardContenders: [],
+            favoriteCode: viewModel.favoriteLahmanCode,
+            paired: paired
+        )
     }
 
     /// True when the loaded standings carry none of the live-only
@@ -437,12 +466,19 @@ struct StandingsView: View {
         let hasWildcardData = !viewModel.alWildcard.isEmpty || !viewModel.nlWildcard.isEmpty
         let showWildcard = viewModel.selectedYear >= StandingsViewModel.firstWildcardYear
             && hasWildcardData
-        let available: [TabSelection] = showWildcard
-            ? TabSelection.allCases
-            : [.al, .nl]
-        return Picker("Tab", selection: $stack.league) {
-            ForEach(available) { tab in
-                Text(tab.label).tag(tab)
+        return Group {
+            if !twoLeagues {
+                Picker("Tab", selection: $stack.league) {
+                    ForEach(showWildcard ? TabSelection.allCases : [.al, .nl]) { Text($0.label).tag($0) }
+                }
+            } else if showWildcard {
+                // Both leagues are on screen; "Divisions" comes back to the league
+                // one page would show.
+                Picker("Tab", selection: Binding(get: { stack.league == .wc },
+                                                 set: { stack.league = $0 ? .wc : favoriteLeague })) {
+                    Text("Divisions").tag(false)
+                    Text(TabSelection.wc.label).tag(true)
+                }
             }
         }
         .pickerStyle(.segmented)
@@ -461,7 +497,7 @@ struct StandingsView: View {
 
     @ViewBuilder
     private var wildcardContent: some View {
-        VStack(spacing: 16) {
+        pair {
             if !viewModel.alWildcard.isEmpty {
                 DivisionCard(
                     title: "AL Wild Card",
@@ -473,7 +509,8 @@ struct StandingsView: View {
                     adjustedGB: viewModel.adjustedGB,
                     recentForm: viewModel.recentForm,
                     wildcardContenders: viewModel.alWildcard,
-                    favoriteCode: viewModel.favoriteLahmanCode
+                    favoriteCode: viewModel.favoriteLahmanCode,
+                    paired: twoLeagues
                 )
             }
             if !viewModel.nlWildcard.isEmpty {
@@ -487,7 +524,8 @@ struct StandingsView: View {
                     adjustedGB: viewModel.adjustedGB,
                     recentForm: viewModel.recentForm,
                     wildcardContenders: viewModel.nlWildcard,
-                    favoriteCode: viewModel.favoriteLahmanCode
+                    favoriteCode: viewModel.favoriteLahmanCode,
+                    paired: twoLeagues
                 )
             }
         }
@@ -497,6 +535,9 @@ struct StandingsView: View {
     /// races) — what the legend under it explains.
     private var shownTeams: [TeamStanding] {
         if !viewModel.leagueTables.isEmpty { return viewModel.leagueTables.flatMap(\.teams) }
+        if twoLeagues, stack.league != .wc {
+            return (Array(viewModel.alStandings.values) + Array(viewModel.nlStandings.values)).flatMap { $0 }
+        }
         switch stack.league {
         case .al: return viewModel.alStandings.values.flatMap { $0 }
         case .nl: return viewModel.nlStandings.values.flatMap { $0 }
@@ -558,7 +599,10 @@ private struct DivisionCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     /// Fills a wide window (`StandingsStretch`); 1 on a phone.
-    private var stretch: CGFloat { StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical)) }
+    private var stretch: CGFloat {
+        StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical), paired: paired)
+    }
+    private var columns: StandingsColumns { StandingsColumns(stretch: stretch, paired: paired) }
 
     let title: String
     let teams: [TeamStanding]
@@ -585,6 +629,8 @@ private struct DivisionCard: View {
     /// Lahman code of the user's favorite team — flags its row with a
     /// star. nil when no favorite is set.
     var favoriteCode: String? = nil
+    /// The other league's card is beside this one.
+    var paired = false
 
     /// Resolve a row's adjustment by bridging its Lahman team code to a
     /// BDL id (TeamStanding carries no BDL id directly).
@@ -666,7 +712,7 @@ private struct DivisionCard: View {
         // false. `leader` is that division's leader in a past season,
         // whose rows don't carry GB, and nil in the current one.
         ScrollableStatsRow(
-            stretch: stretch,
+            columns: columns,
             team: team,
             leader: team.division.flatMap { divisionLeaders[$0] },
             isLeader: team.rank == 1,
@@ -700,7 +746,7 @@ private struct DivisionCard: View {
 
     private var scrollablePane: some View {
         VStack(spacing: 0) {
-            ScrollableStatsHeader(stretch: stretch, isHistorical: isHistorical)
+            ScrollableStatsHeader(columns: columns, isHistorical: isHistorical)
             Divider().opacity(0.4)
             ForEach(Array(teams.enumerated()), id: \.offset) { index, team in
                 statsRow(team)
@@ -754,12 +800,43 @@ private enum StandingsLayout {
     }
 }
 
+/// A table's stat-column widths: `StandingsLayout`'s, times `stretch`.
+private struct StandingsColumns {
+    let stretch: CGFloat
+    /// Side by side the last columns sit close, so the home and away records take
+    /// a little from the numbers that have room. The total stays within a point.
+    let paired: Bool
+
+    func width(_ stat: String) -> CGFloat { natural(stat) * stretch }
+
+    private func natural(_ stat: String) -> CGFloat {
+        switch stat {
+        case "W", "L":  return StandingsLayout.cell - (paired ? 2 : 0)
+        case "PCT":     return StandingsLayout.pct - (paired ? 3 : 0)
+        case "GB":      return StandingsLayout.gb - (paired ? 5 : 0)
+        case "WCGB":    return StandingsLayout.gb - (paired ? 1 : 0)
+        case "STRK":    return StandingsLayout.streak
+        case "RDIFF":   return StandingsLayout.diff
+        case "L10":     return StandingsLayout.record - (paired ? 1 : 0)
+        default:        return StandingsLayout.record + (paired ? 7 : 0)     // HOME, AWAY
+        }
+    }
+}
+
 /// How much a standings table widens to fill its card. By the card's measured
 /// width only: a phone held upright keeps the widths above and scrolls.
 enum StandingsStretch {
     static let from: CGFloat = 600
 
-    static func factor(available: CGFloat, natural: CGFloat) -> CGFloat {
+    /// One of two tables side by side fills its half from any width, and gives up
+    /// to 8%: all ten columns then fit an iPad 11 on its side (581pt a table, 596
+    /// wanted), and the team through STRK an upright one (393pt) or a Duo.
+    static let tightest: CGFloat = 0.92
+
+    static func factor(available: CGFloat, natural: CGFloat, paired: Bool = false) -> CGFloat {
+        if paired, available > 0, natural > trailing {
+            return max(tightest, (available - trailing) / (natural - trailing))
+        }
         guard available >= from, natural > StandingsStretch.trailing else { return 1 }
         return max(1, (available - trailing) / (natural - trailing))
     }
@@ -935,7 +1012,10 @@ private struct LeagueTable: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     /// Fills a wide window (`StandingsStretch`); 1 on a phone.
-    private var stretch: CGFloat { StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical)) }
+    private var stretch: CGFloat {
+        StandingsStretch.factor(available: width, natural: StandingsLayout.natural(isHistorical: isHistorical), paired: paired)
+    }
+    private var columns: StandingsColumns { StandingsColumns(stretch: stretch, paired: paired) }
 
     let buckets: [String: [TeamStanding]]
     let leagueLabel: String
@@ -957,6 +1037,8 @@ private struct LeagueTable: View {
     /// this league — floats that division to the top. nil otherwise,
     /// leaving the canonical E / C / W order.
     var favoriteDivision: String? = nil
+    /// The other league's table is beside this one.
+    var paired = false
 
     /// Resolve a row's adjustment by bridging its Lahman team code to a
     /// BDL id (TeamStanding carries no BDL id directly).
@@ -1035,7 +1117,7 @@ private struct LeagueTable: View {
     }
 
     private func statsRow(_ team: TeamStanding, leader: TeamStanding?) -> ScrollableStatsRow {
-        ScrollableStatsRow(stretch: stretch, team: team, leader: leader, isLeader: team.rank == 1,
+        ScrollableStatsRow(columns: columns, team: team, leader: leader, isLeader: team.rank == 1,
                            isHistorical: isHistorical, adjustment: adjustment(for: team),
                            gbOverride: gbOverride(for: team), lastTenOverride: lastTen(for: team),
                            wildcardContenders: wildcardContenders)
@@ -1107,7 +1189,7 @@ private struct LeagueTable: View {
                 // side — must follow the spacer (which pairs with
                 // the frozen pane's `DivisionSectionLabel`) so the
                 // two panes' rows stay aligned at every Y position.
-                ScrollableStatsHeader(stretch: stretch, isHistorical: isHistorical)
+                ScrollableStatsHeader(columns: columns, isHistorical: isHistorical)
                 Divider().opacity(0.4)
                 ForEach(Array(group.teams.enumerated()), id: \.offset) { tIdx, team in
                     statsRow(team, leader: group.teams.first)
@@ -1302,23 +1384,14 @@ private struct FrozenIdentityCell: View {
 /// historical mode the five live-only columns (WCGB / L10 / STRK /
 /// HOME / AWAY) collapse out, leaving W / L / PCT / GB / RDIFF.
 private struct ScrollableStatsHeader: View {
-    let stretch: CGFloat
+    let columns: StandingsColumns
     let isHistorical: Bool
 
     var body: some View {
         HStack(spacing: 0) {
-            cell("W",     width: StandingsLayout.cell * stretch)
-            cell("L",     width: StandingsLayout.cell * stretch)
-            cell("PCT",   width: StandingsLayout.pct * stretch)
-            cell("GB",    width: StandingsLayout.gb * stretch)
-            if !isHistorical {
-                cell("WCGB", width: StandingsLayout.gb * stretch)
-                cell("L10",  width: StandingsLayout.record * stretch)
-                cell("STRK", width: StandingsLayout.streak * stretch)
-                cell("HOME", width: StandingsLayout.record * stretch)
-                cell("AWAY", width: StandingsLayout.record * stretch)
+            ForEach(["W", "L", "PCT", "GB"] + (isHistorical ? [] : ["WCGB", "L10", "STRK", "HOME", "AWAY"]) + ["RDIFF"], id: \.self) {
+                cell($0, width: columns.width($0))
             }
-            cell("RDIFF", width: StandingsLayout.diff * stretch)
         }
         .padding(.trailing, StandingsLayout.trailing)
         .frame(height: StandingsLayout.headerHeight)
@@ -1336,7 +1409,7 @@ private struct ScrollableStatsHeader: View {
 /// in lockstep with `FrozenIdentityCell` on the frozen side via
 /// matching `StandingsLayout.rowHeight`.
 private struct ScrollableStatsRow: View {
-    let stretch: CGFloat
+    let columns: StandingsColumns
     let team: TeamStanding
     let leader: TeamStanding?
     let isLeader: Bool
@@ -1409,21 +1482,10 @@ private struct ScrollableStatsRow: View {
     /// Today's results have moved this club's record off the official one.
     var isAdjusted: Bool { (adjustment?.wDelta ?? 0) > 0 || (adjustment?.lDelta ?? 0) > 0 }
 
-    private static func width(_ stat: String) -> CGFloat {
-        switch stat {
-        case "W", "L":                return StandingsLayout.cell
-        case "PCT":                   return StandingsLayout.pct
-        case "GB", "WCGB":            return StandingsLayout.gb
-        case "STRK":                  return StandingsLayout.streak
-        case "RDIFF":                 return StandingsLayout.diff
-        default:                      return StandingsLayout.record
-        }
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             ForEach(cells, id: \.stat) { c in
-                let width = Self.width(c.stat) * stretch
+                let width = columns.width(c.stat)
                 if c.stat == "L" {
                     wlLossCell(c.value, dagger: isAdjusted, width: width)
                 } else {

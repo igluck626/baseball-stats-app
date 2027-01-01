@@ -100,4 +100,17 @@ struct SideBySideTests {
         let back = try #require(SceneRestoration.path(stored: data, storedLaunch: "a", currentLaunch: "a"))
         #expect(back.count == 1)
     }
+
+    /// Standings side by side: each table fills its half, and shrinks a little
+    /// at most; a table on its own keeps its widths, as on a phone.
+    @Test func pairedStandingsFillTheirHalf() {
+        let all = 596.0, past = 360.0       // the current season's columns, a past season's
+        let onItsSide = (1210.0 - 48) / 2, upright = (834.0 - 48) / 2, duo = (803.0 - 48) / 2
+        let fit = StandingsStretch.factor(available: onItsSide, natural: all, paired: true)
+        #expect(fit < 1 && abs((all - 14) * fit + 14 - onItsSide) < 0.01, "all ten columns")
+        #expect(StandingsStretch.factor(available: upright, natural: all, paired: true) == StandingsStretch.tightest)
+        #expect(StandingsStretch.factor(available: duo, natural: past, paired: true) > 1)
+        #expect(StandingsStretch.factor(available: upright, natural: all) == 1)
+        #expect(StandingsStretch.factor(available: 0, natural: all, paired: true) == 1)
+    }
 }

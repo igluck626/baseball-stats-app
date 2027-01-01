@@ -4,7 +4,8 @@
 //
 //  One page or two: a wide window keeps a list on the left and shows what was
 //  chosen from it on the right. Leaders, Search, Award Voting, Playoff History
-//  and the Roster all use it (Isaac, 2026-12-31).
+//  and the Roster all use it (Isaac, 2026-12-31); Standings uses the same rule to
+//  put the AL beside the NL.
 //
 
 import SwiftUI

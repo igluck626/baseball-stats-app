@@ -130,6 +130,8 @@ final class StandingsSceneState: ScenePathOwner {
     var restoredFromScene = false
     @Published var league: StandingsView.TabSelection = .al
     @Published var mode: StandingsView.Mode = .standings
+    /// The tab's measured width: one league or two (`SideBySide`).
+    @Published var width: CGFloat = 0
     /// The bracket-or-standings default has been applied (once per window).
     var didApplyDefaultMode = false
     /// The favourite team's league has been selected (once per window).
