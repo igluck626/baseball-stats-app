@@ -113,4 +113,13 @@ struct SideBySideTests {
         #expect(StandingsStretch.factor(available: upright, natural: all) == 1)
         #expect(StandingsStretch.factor(available: 0, natural: all, paired: true) == 1)
     }
+
+    /// A player page's cards keep a phone's width beside a table at least as wide.
+    @Test func aPlayerPageFitsBothColumns() {
+        for window in [803.0, 834, 1133, 1210, 1376] {
+            let cards = SideBySide.cardsWidth(window: window)
+            #expect(cards >= 343)
+            #expect(min(window, SideBySide.playerPageCap) - cards - 48 > cards, "the career table's side")
+        }
+    }
 }

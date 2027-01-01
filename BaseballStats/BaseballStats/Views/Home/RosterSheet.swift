@@ -169,6 +169,7 @@ struct RosterSheet: View {
                 // returns to the table instead of dismissing the sheet.
                 .stackDestinations(stackContext)
             }
+            .environment(\.listIsBeside, twoPanes)
         }
     }
 

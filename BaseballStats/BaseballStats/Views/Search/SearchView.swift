@@ -129,6 +129,7 @@ struct SearchView: View {
                 }
             }
             .environment(\.warMethodOnPath, twoPanes)
+            .environment(\.listIsBeside, listIsBeside)
             .overlay(alignment: .topLeading) {
                 if tabsCoverTop, showsBack {
                     SideBySideBackButton { if !stack.path.isEmpty { stack.path.removeLast() } }

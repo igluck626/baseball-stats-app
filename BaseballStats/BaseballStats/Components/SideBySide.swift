@@ -5,7 +5,8 @@
 //  One page or two: a wide window keeps a list on the left and shows what was
 //  chosen from it on the right. Leaders, Search, Award Voting, Playoff History
 //  and the Roster all use it (Isaac, 2026-12-31); Standings uses the same rule to
-//  put the AL beside the NL.
+//  put the AL beside the NL, and a player page with the window to itself to put
+//  his cards beside his career.
 //
 
 import SwiftUI
@@ -26,6 +27,13 @@ enum SideBySide {
 
     /// The list's column: narrower where the player page would be squeezed.
     static func listWidth(window: CGFloat) -> CGFloat { window >= 1000 ? 400 : 330 }
+
+    /// The left column of a player page with the window to itself: his bio and
+    /// season cards, a phone's width. The career table takes the rest.
+    static func cardsWidth(window: CGFloat) -> CGFloat { window >= 1000 ? 400 : 343 }
+
+    /// The widest a two-column player page gets, on a 13-inch iPad.
+    static let playerPageCap: CGFloat = 1240
 
     /// Whether the pane has a page to go back to. The first player on the path came
     /// from the list, which is still there; anything else was opened over a page.
@@ -49,6 +57,11 @@ enum SideBySide {
     /// An iPad floats its tabs over the middle of the window, on the row where a
     /// navigation bar keeps its Back button.
     @MainActor static var tabsFloat: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+}
+
+extension EnvironmentValues {
+    /// A list is on the left of this stack, so its pages have half the window.
+    @Entry var listIsBeside = false
 }
 
 /// A list row's own card, tinted while its page is the one on the right.

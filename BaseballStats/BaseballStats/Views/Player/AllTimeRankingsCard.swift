@@ -284,8 +284,7 @@ struct AllTimeRankingsCard: View {
 ///   • ERA / WHIP — two decimals (1.82). Same scale → no separator.
 ///   • AVG / OBP / SLG / OPS — three decimals, Baseball-Reference
 ///     style with the leading zero stripped (.342).
-///   • IP — one decimal with locale separator ("7,356.0") for Cy
-///     Young types whose career IP runs into five figures.
+///   • IP — baseball notation with a separator ("5,008.1" is one out past 5,008).
 ///   • Counting stats — integers with locale separator ("4,256" for
 ///     Pete Rose's hits, "762" for Bonds' HRs).
 private func formatAllTimeValue(stat: String, value: Double?) -> String {
@@ -301,10 +300,8 @@ private func formatAllTimeValue(stat: String, value: Double?) -> String {
         if s.hasPrefix("-0.") { return "-" + String(s.dropFirst(2)) }
         return s
     case "IP":
-        // .formatted respects the user's locale — comma in en-US,
-        // space in fr-FR, etc. Pinned to one fractional digit so
-        // the .0/.1/.2 partial-inning notation survives.
-        return value.formatted(.number.precision(.fractionLength(1)))
+        // Decimal thirds from the server, in baseball notation like the Career card.
+        return StatNumber.innings(value)
     default:
         // HR / H / RBI / SB / BB / SO / W / SV — integer counting
         // stats. `.formatted(.number)` adds the locale's thousands

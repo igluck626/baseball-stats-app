@@ -184,6 +184,7 @@ struct LeaderboardsView: View {
                 .warMethodDestination(stackContext)
             }
             .environment(\.warMethodOnPath, twoPanes)
+            .environment(\.listIsBeside, twoPanes)
             .overlay(alignment: .topLeading) {
                 if twoPanes, SideBySide.tabsFloat, SideBySide.showsBack(depth: leaders.path.count,
                                                                 firstIsPlayer: leaders.chosenPlayerId != nil) {

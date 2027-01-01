@@ -179,6 +179,23 @@ struct PlayerProfileScreen: View {
     /// The header's name is above the top edge, so the bar shows it.
     @State private var nameScrolledAway = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.listIsBeside) private var listIsBeside
+    /// The page's measured width: one column or two.
+    @State private var width: CGFloat = 0
+    /// His cards beside his career (see `SideBySide`), where the page has the
+    /// window to itself. Overview is then the left column rather than a tab.
+    private var twoColumns: Bool {
+        !listIsBeside && SideBySide.twoPanes(width: width,
+                                             regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                                             accessibilityText: typeSize.isAccessibilitySize)
+    }
+    /// The tab on screen. `selectedTab` keeps Overview through two columns, so
+    /// folding a Duo goes back to it.
+    private var shownTab: Tab {
+        twoColumns && selectedTab == .overview ? .career : selectedTab
+    }
+    private var showsOverview: Bool { twoColumns ? !viewModel.isRetired : selectedTab == .overview }
     /// A folded iPhone stands its bar buttons in a column down one side and
     /// leaves the bar's title out. Every other window's sides match.
     @State private var barIsOnTheSide = false
@@ -251,36 +268,17 @@ struct PlayerProfileScreen: View {
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: 0) {
-                        header.id("top")
-                        VStack(spacing: 16) {
-                            // The tabs wait with the cards: they sit under the awards
-                            // row and the role picker, and moved as a finger reached them.
-                            if viewModel.isOpen {
-                                if showsRoleSelector {
-                                    roleSelector
-                                }
-                                // A finished career leads with its totals; an active
-                                // player's are at the foot of Overview, which a
-                                // retired one doesn't have.
-                                if viewModel.isRetired { retiredCareerCard }
-                                tabSelector.id("tabs")
-                                tabContent
-                            } else {
-                                loadingCard
-                            }
-                        }
-                        // The Overview's rank lines, asked for with everything else.
-                        .task(id: selectedTab == .overview ? (showingBatting ? "bat" : "pit") : "") {
-                            guard selectedTab == .overview else { return }
-                            await (showingBatting ? battingRanksVM : pitchingRanksVM).load()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 16)
-                        .padding(.bottom, 32)
+                    Group {
+                        if twoColumns { columns } else { oneColumn }
                     }
-                    .readableContentWidth()
+                    // The Overview's rank lines, asked for with everything else.
+                    .task(id: showsOverview ? (showingBatting ? "bat" : "pit") : "") {
+                        guard showsOverview else { return }
+                        await (showingBatting ? battingRanksVM : pitchingRanksVM).load()
+                    }
+                    .readableContentWidth(twoColumns ? SideBySide.playerPageCap : ReadableContentWidth.standard)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 // Hide the default scroll content background; layer
                 // the team-color tint on top of systemGroupedBackground
                 // so the page reads as a single grouped surface with
@@ -368,6 +366,9 @@ struct PlayerProfileScreen: View {
                             .animation(.easeInOut(duration: 0.2), value: nameScrolledAway)
                             .allowsHitTesting(false)
                             .accessibilityHidden(!nameScrolledAway)
+                            // In two columns over his cards, clear of the table's headings.
+                            .frame(width: twoColumns ? cardsColumn : nil)
+                            .frame(maxWidth: twoColumns ? SideBySide.playerPageCap : nil, alignment: .leading)
                     }
                 }
                 .task { await viewModel.loadData() }
@@ -422,8 +423,9 @@ struct PlayerProfileScreen: View {
             // the Career tab is on-screen. Tapping Totals presents
             // the aggregate sheet; Clear empties the set (which
             // also hides the bar).
-            if selectedTab == .career && selectedSeasons.count >= 2 {
+            if shownTab == .career && selectedSeasons.count >= 2 {
                 totalsBar
+                    .frame(maxWidth: twoColumns ? 480 : nil)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(0)
             }
@@ -831,11 +833,86 @@ struct PlayerProfileScreen: View {
     /// `onAppear` below is a safety net in case that invariant ever
     /// drifts (e.g. via state restoration).
     private var availableTabs: [Tab] {
-        viewModel.isRetired ? [.career, .gameLogs] : [.overview, .career, .gameLogs]
+        viewModel.isRetired || twoColumns ? [.career, .gameLogs] : [.overview, .career, .gameLogs]
     }
 
+    private var oneColumn: some View {
+        VStack(spacing: 0) {
+            header.id("top")
+            VStack(spacing: 16) {
+                // The tabs wait with the cards: they sit under the awards
+                // row and the role picker, and moved as a finger reached them.
+                if viewModel.isOpen {
+                    if showsRoleSelector {
+                        roleSelector
+                    }
+                    // A finished career leads with its totals; an active
+                    // player's are at the foot of Overview, which a
+                    // retired one doesn't have.
+                    if viewModel.isRetired { retiredCareerCard }
+                    tabSelector.id("tabs")
+                    tabContent
+                } else {
+                    loadingCard
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 32)
+        }
+    }
+
+    /// Two columns: who he is and how he's doing, beside his career.
+    private var columns: some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(spacing: 16) {
+                header.id("top")
+                Group {
+                    if viewModel.isOpen {
+                        if showsRoleSelector { roleSelector }
+                        if viewModel.isRetired {
+                            retiredCareerCard
+                            allTimeRankings
+                        } else {
+                            overviewTab
+                                .animation(.easeInOut(duration: 0.18), value: effectiveRole)
+                        }
+                    } else {
+                        loadingCard
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(width: cardsColumn)
+            .fixedSize(horizontal: false, vertical: true)   // else the row's height squeezes the season card's numbers
+            VStack(spacing: 16) {
+                if viewModel.isOpen {
+                    tabSelector.id("tabs")
+                    tabContent
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+            .padding(.trailing, 16)
+        }
+        .padding(.bottom, 32)
+    }
+
+    /// The left column with its side padding.
+    private var cardsColumn: CGFloat { SideBySide.cardsWidth(window: width) + 32 }
+
+    /// His places on the all-time lists; nothing for a player on none of them.
+    private var allTimeRankings: some View {
+        AllTimeRankingsCard(playerId: player.player_id, isPitcher: !showingBatting)
+            .id("alltime-\(showingBatting ? "batting" : "pitching")-\(player.player_id)")
+    }
+
+    /// A retired player's few cards leave room for his rankings in the left column.
+    private var rankingsFollowTable: Bool { !(twoColumns && viewModel.isRetired) }
+
     private var tabSelector: some View {
-        Picker("Section", selection: $ui.selectedTab) {
+        Picker("Section", selection: Binding(get: { shownTab }, set: { selectedTab = $0 })) {
             ForEach(availableTabs) { tab in
                 // .frame(maxWidth: .infinity) on each label forces the
                 // segmented picker to give every segment the same
@@ -853,7 +930,7 @@ struct PlayerProfileScreen: View {
         // for a total ~24pt gap.
         .padding(.bottom, 8)
         .onAppear {
-            if !availableTabs.contains(selectedTab) {
+            if !availableTabs.contains(shownTab) {
                 selectedTab = availableTabs.first ?? .career
             }
         }
@@ -909,7 +986,7 @@ struct PlayerProfileScreen: View {
     @ViewBuilder
     private var tabContent: some View {
         Group {
-            switch selectedTab {
+            switch shownTab {
             case .overview: overviewTab
             case .career:   careerTab
             case .gameLogs: gameLogsTab
@@ -1621,11 +1698,7 @@ struct PlayerProfileScreen: View {
                 // 100 in any tracked stat, so most names render
                 // nothing — only the all-time-great careers get a
                 // visible card down here.
-                AllTimeRankingsCard(
-                    playerId: player.player_id,
-                    isPitcher: false
-                )
-                .id("alltime-batting-\(player.player_id)")
+                if rankingsFollowTable { allTimeRankings }
             }
         } else {
             noStatsCard("No batting career stats")
@@ -1646,11 +1719,7 @@ struct PlayerProfileScreen: View {
                 } else {
                     pitchingCareerTable(seasons: seasons, totals: career.career_totals)
                 }
-                AllTimeRankingsCard(
-                    playerId: player.player_id,
-                    isPitcher: true
-                )
-                .id("alltime-pitching-\(player.player_id)")
+                if rankingsFollowTable { allTimeRankings }
             }
         } else {
             noStatsCard("No pitching career stats")
@@ -1785,8 +1854,8 @@ struct PlayerProfileScreen: View {
     }
 
     /// How far under the page's top edge the career table's headings stop: clear
-    /// of the player's name where that floats over the page.
-    private var headingsTop: CGFloat { nameFloats ? 52 : 0 }
+    /// of the player's name where that floats over the table.
+    private var headingsTop: CGFloat { nameFloats && !twoColumns ? 52 : 0 }
 
     private func spokenSeason(year: Int?, team: String?, league: String?, leaders: [String: String]?, allTeams: Bool,
                               cells: [StatCell]) -> SpokenSeason {
