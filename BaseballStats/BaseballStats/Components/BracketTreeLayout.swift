@@ -202,6 +202,15 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
     /// Open on the World Series end when the bracket is wider than the window:
     /// for a finished postseason, where the champion is the news.
     var opensAtEnd = false
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    /// The end opens at the top, with the rounds' names, where the window is tall
+    /// enough to show the World Series from there (an unfolded Duo). A phone on its
+    /// side isn't: it opens halfway down, on the World Series.
+    private var opening: UnitPoint {
+        guard opensAtEnd else { return .topLeading }
+        return heightClass == .compact ? .trailing : .topTrailing
+    }
     @ViewBuilder let box: (BracketTreeLayout<Cell>.Placed) -> Box
     @Environment(\.colorScheme) private var colorScheme
 
@@ -323,7 +332,7 @@ struct BracketTreeCanvas<Cell, Box: View>: View {
                    alignment: fitsWidth ? .center : .top)
         }
         .scrollPosition($position)
-        .defaultScrollAnchor(opensAtEnd ? .trailing : .topLeading, for: .initialOffset)
+        .defaultScrollAnchor(opening, for: .initialOffset)
         .onScrollGeometryChange(for: HorizontalScroll.self) { geo in
             HorizontalScroll(container: geo.containerSize.width,
                              content: geo.contentSize.width,

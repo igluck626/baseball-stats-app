@@ -15,6 +15,20 @@ struct SideBySideTests {
         SideBySide.twoPanes(width: w, regular: regular, accessibilityText: large)
     }
 
+    /// A list's cards start and end where the controls above them do, measured
+    /// 2027-01-01: an unfolded Duo (951 wide, 84 of it the tab buttons) and a
+    /// sideways iPhone Air (912 wide, 68 at each end).
+    @Test func aListLinesUpWithItsControls() {
+        func edges(window: CGFloat, leading: CGFloat, trailing: CGFloat) -> [CGFloat] {
+            let inside = window - leading - trailing
+            return [ReadableContentWidth.listMargin(width: inside, maxWidth: 700, inset: leading)!,
+                    window - ReadableContentWidth.listMargin(width: inside, maxWidth: 700, inset: trailing)!]
+        }
+        #expect(edges(window: 951, leading: 0, trailing: 84) == [99.5, 767.5])
+        #expect(edges(window: 912, leading: 68, trailing: 68) == [122, 790])
+        #expect(ReadableContentWidth.listMargin(width: 440, maxWidth: 700, inset: 0) == nil)
+    }
+
     /// The measured content widths (wide-layout survey).
     @Test func widthsDecide() {
         for w: CGFloat in [386, 402, 440, 511, 683, 744] { #expect(!two(w), "\(w)") }

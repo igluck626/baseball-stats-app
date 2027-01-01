@@ -44,13 +44,23 @@ extension View {
 private struct ReadableListWidth: ViewModifier {
     let maxWidth: CGFloat
     let narrowMargin: CGFloat?
-    @State private var width: CGFloat = 0
+    @State private var space = Space()
+
+    private nonisolated struct Space: Equatable {
+        var width: CGFloat = 0, leading: CGFloat = 0, trailing: CGFloat = 0
+    }
 
     func body(content: Content) -> some View {
         content
-            .contentMargins(.horizontal, ReadableContentWidth.listMargin(width: width, maxWidth: maxWidth) ?? narrowMargin,
-                            for: .scrollContent)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .contentMargins(.leading, margin(beyond: space.leading), for: .scrollContent)
+            .contentMargins(.trailing, margin(beyond: space.trailing), for: .scrollContent)
+            .onGeometryChange(for: Space.self) {
+                Space(width: $0.size.width, leading: $0.safeAreaInsets.leading, trailing: $0.safeAreaInsets.trailing)
+            } action: { space = $0 }
+    }
+
+    private func margin(beyond inset: CGFloat) -> CGFloat? {
+        ReadableContentWidth.listMargin(width: space.width, maxWidth: maxWidth, inset: inset) ?? narrowMargin
     }
 }
 
@@ -64,7 +74,12 @@ enum ReadableContentWidth {
     /// the 16pt a phone's list leaves beside its cards, so the cards line up with
     /// content padded 16 inside `readableContentWidth`. nil — the system's own
     /// margins — when the list is no wider than the column.
-    static func listMargin(width: CGFloat, maxWidth: CGFloat) -> CGFloat? {
-        width > maxWidth ? (width - maxWidth) / 2 + 16 : nil
+    ///
+    /// `width` is the list's width inside the safe area, but a `List` counts its
+    /// content margins from the window's edge, so that side's `inset` is added:
+    /// without it the cards ran past the controls above them, by 84pt on an
+    /// unfolded Duo's tab-button side and 68pt at both ends of a sideways iPhone.
+    static func listMargin(width: CGFloat, maxWidth: CGFloat, inset: CGFloat = 0) -> CGFloat? {
+        width > maxWidth ? (width - maxWidth) / 2 + 16 + inset : nil
     }
 }
