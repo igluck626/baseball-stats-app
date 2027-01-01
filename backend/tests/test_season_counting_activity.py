@@ -38,6 +38,10 @@ from database.models import (Base, BattingGameLog, PitchingGameLog,  # noqa: E40
                              PlayerSeason, PitcherSeason)
 import data_service as ds                                           # noqa: E402
 
+# The rows are 2026's, read while 2026 was being played. From 2027-01-01 the jobs
+# treat 2026 as a past season (fill NULLs, never overwrite), so the year is pinned.
+ds._current_year = lambda: 2026
+
 results = []
 
 

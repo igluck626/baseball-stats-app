@@ -388,7 +388,7 @@ struct SceneStateTests {
 
     @Test func aProfileStartsWhereItAlwaysStarted() throws {
         let store = ProfileUIStore()
-        let currentYear = Calendar.current.component(.year, from: Date())
+        let currentYear = CurrentSeason.year
         let retired = store.state(for: try Self.player(1, lastSeason: 2007))
         let active = store.state(for: try Self.player(2, lastSeason: currentYear))
         #expect(retired.selectedTab == .career)
