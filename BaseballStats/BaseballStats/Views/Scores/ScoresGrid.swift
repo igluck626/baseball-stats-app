@@ -27,6 +27,17 @@ enum ScoresGrid {
         return max(1, min(maxColumns, fit))
     }
 
+    /// The columns for a day of `games`: no more than it can fill, so a World Series
+    /// game is centred rather than alone in the left corner.
+    static func columns(width: CGFloat, games: Int) -> Int {
+        min(columns(width: width), max(1, games))
+    }
+
+    /// The list's widest on a wide window that fits `fit` columns but shows `n`.
+    static func listCap(columns n: Int, fit: Int) -> CGFloat {
+        n < fit ? CGFloat(n) * maxCard + CGFloat(n - 1) * gap + 2 * padding : contentCap(columns: n)
+    }
+
     /// The widest the list's content gets with `n` columns: the reading width
     /// for one, `n` cards at `maxCard` plus their gaps and padding for more.
     /// The date bar above the list takes the same width.

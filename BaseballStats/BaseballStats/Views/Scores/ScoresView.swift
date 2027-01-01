@@ -1052,7 +1052,7 @@ struct ScoresView: View {
             .filter { vm.isOver($0) }
             .sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }
 
-        let n = columns
+        let n = ScoresGrid.columns(width: contentWidth, games: vm.games.count)
         return ScrollView {
             // ONE GRID, ONE FOREACH. On a wide window the cards sit side by side
             // (`ScoresGrid`); on a phone this is one column, laid out as the
@@ -1094,7 +1094,7 @@ struct ScoresView: View {
             // slides smoothly instead of snapping. `Game.id` (gamePk) identity
             // keeps rows stable across the section move.
             .animation(.default, value: liveIds)
-            .readableContentWidth(ScoresGrid.contentCap(columns: n))
+            .readableContentWidth(ScoresGrid.listCap(columns: n, fit: columns))
         }
         .refreshable {
             await vm.refresh()

@@ -92,12 +92,7 @@ struct AwardVotingRow: View {
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                 }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                statLine
                 if let votesFirst = entry.votes_first, votesFirst > 0 {
                     Text("\(votesFirst) 1st-place")
                         .font(.caption)
@@ -122,9 +117,7 @@ struct AwardVotingRow: View {
                     .foregroundStyle(.tertiary)
             }
             Text(entry.player.name).font(.headline)
-            if let subtitle {
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-            }
+            statLine
             Text(pointsWonText).font(.subheadline.weight(.semibold)).monospacedDigit()
             if let votesFirst = entry.votes_first, votesFirst > 0 {
                 Text("\(votesFirst) 1st-place").font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -147,20 +140,7 @@ struct AwardVotingRow: View {
                     .font(.headline)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        // Allow up to three lines for long stat
-                        // strings — pitchers' "2.41 ERA · 16-7 ·
-                        // 233 SO · 6.8 WAR" runs past iPhone width
-                        // on tight points-column rows, and two-way
-                        // players insert a "\n" break themselves
-                        // to put batting on line 1 / pitching on
-                        // line 2.
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                statLine
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
@@ -204,94 +184,73 @@ struct AwardVotingRow: View {
             )
     }
 
-    /// Compact season-stat line for the row subtitle. Picks the
-    /// right format based on which side(s) of the ball the player
-    /// has data on:
-    ///   • Batting only  — ".301 · 44 HR · 130 RBI · 8.2 WAR · 132 OPS+"
-    ///   • Pitching only — "2.41 ERA · 16-7 · 233 SO · 6.8 WAR · 158 ERA+"
-    ///   • Two-way       — slimmed lines (WAR and OPS+/ERA+ both
-    ///     dropped) so the row still fits in two lines without
-    ///     overflowing. Explicit "\n" between segments so the
-    ///     wrap point is deterministic. Cy Young rows are forced
-    ///     pitching-only server-side, so no two-way branch fires.
-    private var subtitle: String? {
-        guard let stats = entry.season_stats else { return nil }
-        let batting = stats.batting.flatMap { isMeaningfulBatting($0) ? $0 : nil }
-        let pitching = stats.pitching.flatMap { isMeaningfulPitching($0) ? $0 : nil }
-
-        if let b = batting, let p = pitching {
-            let batLine = formatBattingLine(b, includeExtended: false)
-            let pitLine = formatPitchingLine(p, includeExtended: false)
-            switch (batLine, pitLine) {
-            case let (.some(bl), .some(pl)): return "\(bl)\n\(pl)"
-            case let (.some(bl), .none):     return bl
-            case let (.none, .some(pl)):     return pl
-            default:                         return nil
+    /// The season under the name, on one line where it fits, else broken after the
+    /// third stat so no line ends in a dot. Only text too large for that wraps freely.
+    @ViewBuilder
+    private var statLine: some View {
+        let lines = Self.statLines(entry.season_stats)
+        if !lines.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                // Beside a player every row breaks alike, not just the longer ones.
+                if showsChevron, !Self.isTwoWay(entry.season_stats) {
+                    Text(lines.joined(separator: " · ")).lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines, id: \.self) { Text($0).lineLimit(1) }
+                }
+                Text(lines.joined(separator: "\n")).fixedSize(horizontal: false, vertical: true)
             }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
-        if let b = batting  { return formatBattingLine(b, includeExtended: true) }
-        if let p = pitching { return formatPitchingLine(p, includeExtended: true) }
-        return nil
     }
 
-    /// `includeExtended` gates WAR and OPS+ — both are dropped on
-    /// two-way rows to keep each side's line short enough to fit.
-    private func formatBattingLine(
-        _ b: SeasonStatsBlock.SeasonBatting,
-        includeExtended: Bool
-    ) -> String? {
-        var pieces: [String?] = [
-            formatAvg(b.AVG),
-            b.HR.map  { "\($0) HR" },
-            b.RBI.map { "\($0) RBI" },
-        ]
-        if includeExtended {
-            pieces.append(formatWar(b.WAR))
-            pieces.append(formatOpsPlus(b.OPSplus))
+    /// The stat line in the two halves it breaks into:
+    ///   • Batting only  — ".301 · 44 HR · 130 RBI", "8.2 WAR · 132 OPS+"
+    ///   • Pitching only — "2.41 ERA · 16-7 · 233 SO", "6.8 WAR · 158 ERA+"
+    ///   • Two-way       — batting, then pitching, without WAR and OPS+/ERA+. Cy Young
+    ///     rows are pitching-only from the server, so none of those is two-way.
+    static func statLines(_ stats: SeasonStatsBlock?) -> [String] {
+        let batting = stats?.batting.flatMap { isMeaningfulBatting($0) ? $0 : nil }
+        let pitching = stats?.pitching.flatMap { isMeaningfulPitching($0) ? $0 : nil }
+        let bat = batting.map { b in
+            [formatAvg(b.AVG), b.HR.map { "\($0) HR" }, b.RBI.map { "\($0) RBI" }]
         }
-        return joined(pieces)
+        let pit = pitching.map { p in
+            [formatEra(p.ERA), formatWL(p.W, p.L), p.SO.map { "\($0) SO" }]
+        }
+        let halves: [[String?]]
+        if let bat, let pit {
+            halves = [bat, pit]
+        } else if let b = batting, let bat {
+            halves = [bat, [formatWar(b.WAR), formatOpsPlus(b.OPSplus)]]
+        } else if let p = pitching, let pit {
+            halves = [pit, [formatWar(p.WAR), formatEraPlus(p.ERAplus)]]
+        } else {
+            halves = []
+        }
+        return halves.map { $0.compactMap { $0 }.joined(separator: " · ") }.filter { !$0.isEmpty }
     }
 
-    /// `includeExtended` gates WAR and ERA+ — both are dropped on
-    /// two-way rows to keep each side's line short enough to fit.
-    private func formatPitchingLine(
-        _ p: SeasonStatsBlock.SeasonPitching,
-        includeExtended: Bool
-    ) -> String? {
-        var pieces: [String?] = [
-            formatEra(p.ERA),
-            formatWL(p.W, p.L),
-            p.SO.map { "\($0) SO" },
-        ]
-        if includeExtended {
-            pieces.append(formatWar(p.WAR))
-            pieces.append(formatEraPlus(p.ERAplus))
-        }
-        return joined(pieces)
-    }
-
-    /// The pieces on one line, or wrapped only BETWEEN them: no-break spaces hold
-    /// "7.2 WAR" together and keep each dot at the end of a line.
-    private func joined(_ pieces: [String?]) -> String? {
-        let s = pieces.compactMap { $0?.replacingOccurrences(of: " ", with: "\u{00A0}") }
-            .joined(separator: "\u{00A0}· ")
-        return s.isEmpty ? nil : s
+    static func isTwoWay(_ stats: SeasonStatsBlock?) -> Bool {
+        guard let b = stats?.batting, let p = stats?.pitching else { return false }
+        return isMeaningfulBatting(b) && isMeaningfulPitching(p)
     }
 
     /// Filters out the single-PH-AB / one-relief-inning rows that
     /// happen when a player has a season row but didn't actually
     /// play that side of the ball meaningfully. Voting subtitles
     /// should reflect a real season, not a token appearance.
-    private func isMeaningfulBatting(_ b: SeasonStatsBlock.SeasonBatting) -> Bool {
+    private static func isMeaningfulBatting(_ b: SeasonStatsBlock.SeasonBatting) -> Bool {
         (b.PA ?? 0) >= 30
     }
 
-    private func isMeaningfulPitching(_ p: SeasonStatsBlock.SeasonPitching) -> Bool {
+    private static func isMeaningfulPitching(_ p: SeasonStatsBlock.SeasonPitching) -> Bool {
         (p.IP ?? 0) >= 10
     }
 
     /// ".301" — leading-zero stripped per Baseball Reference style.
-    private func formatAvg(_ v: Double?) -> String? {
+    private static func formatAvg(_ v: Double?) -> String? {
         guard let v else { return nil }
         let s = String(format: "%.3f", v)
         if s.hasPrefix("0.")  { return String(s.dropFirst()) }
@@ -299,29 +258,29 @@ struct AwardVotingRow: View {
         return s
     }
 
-    private func formatEra(_ v: Double?) -> String? {
+    private static func formatEra(_ v: Double?) -> String? {
         guard let v else { return nil }
         return String(format: "%.2f ERA", v)
     }
 
-    private func formatWL(_ w: Int?, _ l: Int?) -> String? {
+    private static func formatWL(_ w: Int?, _ l: Int?) -> String? {
         guard let w, let l else { return nil }
         return "\(w)-\(l)"
     }
 
-    private func formatWar(_ v: Double?) -> String? {
+    private static func formatWar(_ v: Double?) -> String? {
         guard let v else { return nil }
         return String(format: "%.1f WAR", v)
     }
 
     /// "132 OPS+" — rounded to integer per Baseball Reference style.
-    private func formatOpsPlus(_ v: Double?) -> String? {
+    private static func formatOpsPlus(_ v: Double?) -> String? {
         guard let v else { return nil }
         return "\(Int(v.rounded())) OPS+"
     }
 
     /// "158 ERA+" — same integer treatment as OPS+.
-    private func formatEraPlus(_ v: Double?) -> String? {
+    private static func formatEraPlus(_ v: Double?) -> String? {
         guard let v else { return nil }
         return "\(Int(v.rounded())) ERA+"
     }

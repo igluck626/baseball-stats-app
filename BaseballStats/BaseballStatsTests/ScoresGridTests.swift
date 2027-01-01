@@ -47,6 +47,17 @@ struct ScoresGridTests {
         }
     }
 
+    @Test func aShortDayIsCentredRatherThanLeftInTheCorner() {
+        #expect(ScoresGrid.columns(width: 1210, games: 1) == 1)
+        #expect(ScoresGrid.columns(width: 1210, games: 2) == 2)
+        #expect(ScoresGrid.columns(width: 1210, games: 15) == 3)
+        #expect(ScoresGrid.columns(width: 402, games: 15) == 1)
+        #expect(ScoresGrid.columns(width: 1210, games: 0) == 1)
+        #expect(ScoresGrid.listCap(columns: 1, fit: 3) == CGFloat(460 + 32))
+        #expect(ScoresGrid.listCap(columns: 3, fit: 3) == ScoresGrid.contentCap(columns: 3))
+        #expect(ScoresGrid.listCap(columns: 1, fit: 1) == ReadableContentWidth.standard)
+    }
+
     @Test func oneColumnIsTodaysReadingWidth() {
         #expect(ScoresGrid.contentCap(columns: 1) == ReadableContentWidth.standard)
         #expect(ScoresGrid.contentCap(columns: 2) == CGFloat(2 * 460 + 12 + 32))

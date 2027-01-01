@@ -1830,10 +1830,17 @@ def get_award_voting(award_id: str, year: int, league: str) -> Optional[dict]:
         if not rows:
             return None
         entries: list[dict] = []
+        # The club each page opens under, as search shows it: his own, or his main one once retired.
+        clubs = {r.player_id: _latest_team_info(db, r.player_id, pitcher=False) for r in rows}
+        main = _main_clubs(db, [pid for pid, (_, _, last) in clubs.items()
+                                if (last or display_season()) < display_season()])
         for r in rows:
             player_row = crud.get_player(db, r.player_id) or crud.get_pitcher(db, r.player_id)
             if player_row is None:
                 continue
+            team_display, team_code, latest_season = clubs[r.player_id]
+            if r.player_id in main:
+                team_display = team_code = main[r.player_id]
             entries.append({
                 "rank":         r.rank,
                 "points_won":   r.points_won,
@@ -1847,8 +1854,9 @@ def get_award_voting(award_id: str, year: int, league: str) -> Optional[dict]:
                     "retro_id":        player_row.retro_id,
                     "mlb_debut":       player_row.mlb_debut,
                     "mlb_last_season": player_row.mlb_last_season,
-                    "current_team":    None,
-                    "team_code":       None,
+                    "current_team":    team_display,
+                    "team_code":       team_code,
+                    "latest_season":   latest_season,
                     "is_pitcher":      award_id == "CY Young",
                     **_bio_dict(player_row, db),
                 },

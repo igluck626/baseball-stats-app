@@ -7,6 +7,7 @@
   • a traded season is split between its clubs; a hidden league's stint with no season row counts for nothing
   • an active player keeps his CURRENT club, however short his time there
   • a team board keeps the team; a league board counts that league only
+  • Award Voting's players carry the same club as search (they had none, so their pages opened with no colour)
 
 Embedded Postgres (pgserver; FAILS without it). Standalone, no pytest.
 Run: <backend python> backend/tests/test_main_club.py
@@ -37,8 +38,8 @@ os.environ.pop("WAR_VERSION", None)
 
 import data_service as ds  # noqa: E402
 from database import connection  # noqa: E402
-from database.models import (Pitcher, PitcherSeason, Player, PlayerSeason, PlayerSeasonStint,  # noqa: E402
-                             TeamSeason)
+from database.models import (Pitcher, PitcherSeason, Player, PlayerAwardShare, PlayerSeason,  # noqa: E402
+                             PlayerSeasonStint, TeamSeason)
 
 connection.init_db()
 NOW = ds.display_season()
@@ -68,6 +69,9 @@ with connection.get_session() as db:
     for y in range(1918, 1977):
         for t, lg in (("SFN", "NL"), ("NYN", "NL")):
             db.add(TeamSeason(year=y, team_id=t, league=lg, W=81, L=81))
+    for rank, pid in enumerate((JUDGE, AARON, RUTH, OLDP), 1):
+        db.add(PlayerAwardShare(player_id=pid, year=NOW, award_id="MVP", league="AL", points_won=100.0 - rank,
+                                points_max=420.0, votes_first=0, rank=rank))
 
 
 def by_id(pid):
@@ -98,6 +102,13 @@ b = board(league="AL")
 check("AL board: Aaron's AL club", b[AARON] == "MIL" and b[RUTH] == "NYA", b)
 b = board(team="MIL")
 check("a team board keeps the team", b == {AARON: "MIL"}, b)
+
+votes = [e["player"] for e in ds.get_award_voting("MVP", NOW, "AL")["entries"]]
+check("Award Voting: every player has the club search gives him",
+      [(p["team_code"], p["current_team"]) for p in votes] == [by_id(p["player_id"]) for p in votes]
+      and [p["team_code"] for p in votes] == ["NYA", "MLN", "NYA", "DET"], [p["team_code"] for p in votes])
+check("...and his last season", [p["latest_season"] for p in votes] == [NOW, 1976, 1935, 1990],
+      [p["latest_season"] for p in votes])
 
 print(f"{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

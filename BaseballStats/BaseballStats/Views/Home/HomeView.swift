@@ -193,11 +193,6 @@ struct TeamPageLayout<Extra: View>: View {
     @State private var showingSchedule = false
     @State private var showingLeadersSheet = false
     @State private var showingRosterSheet = false
-    /// The Roster over the whole screen (see `openRoster`).
-    @State private var showingRosterCover = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.dynamicTypeSize) private var textSize
     @State private var showingHistorySheet = false
     @State private var showingInjurySheet = false
     /// Tapped news article — drives the in-app Safari reader sheet.
@@ -263,7 +258,7 @@ struct TeamPageLayout<Extra: View>: View {
                 TeamToolsCard(
                     tint:        tint,
                     injuryCount: vm.injuredPlayers.count,
-                    onRoster:    openRoster,
+                    onRoster:    { showingRosterSheet = true },
                     onInjuries:  { showingInjurySheet = true },
                     onHistory:   { showingHistorySheet = true },
                 )
@@ -301,8 +296,7 @@ struct TeamPageLayout<Extra: View>: View {
             )
         }
         .sheet(isPresented: $showingLeadersSheet) { leadersSheet }
-        .sheet(isPresented: $showingRosterSheet) { rosterSheet() }
-        .fullScreenCover(isPresented: $showingRosterCover) { rosterSheet(fillsScreen: true) }
+        .sheet(isPresented: $showingRosterSheet) { rosterSheet }
         .sheet(isPresented: $showingHistorySheet) { historySheet }
         .sheet(isPresented: $showingInjurySheet) { injurySheet }
         // In-app Safari reader for a tapped news article. `item:` keys
@@ -342,30 +336,19 @@ struct TeamPageLayout<Extra: View>: View {
             .presentationSizing(.page)
     }
 
-    /// An unfolded Duo keeps every sheet narrow, too narrow for a player beside the
-    /// table, so there the Roster takes the whole screen. Decided as it opens, so a
-    /// fold never closes it.
-    private func openRoster() {
-        let wideSheet = UIDevice.current.userInterfaceIdiom == .pad
-        if !wideSheet, horizontalSizeClass == .regular, verticalSizeClass == .regular, !textSize.isAccessibilitySize {
-            showingRosterCover = true
-        } else {
-            showingRosterSheet = true
-        }
-    }
-
-    private func rosterSheet(fillsScreen: Bool = false) -> some View {
+    private var rosterSheet: some View {
         RosterSheet(
             entry:      entry,
             roster:     vm.roster,
             isLoading:  vm.rosterPhase == .pending,
             failed:     vm.rosterPhase == .failed,
             retry:      { await vm.loadRoster(bdlTeamId: entry.bdlTeamId) },
-            fillsScreen: fillsScreen,
             navigation: navigation,
             liveStore:  liveStore,
         )
-        .presentationDetents([.large])      // and its own sizing: room for a player beside the table
+        .presentationDetents([.large])
+        // iPad: room for the tables. A phone ignores sizing (always full width).
+        .presentationSizing(.page)
     }
 
     private var injurySheet: some View {

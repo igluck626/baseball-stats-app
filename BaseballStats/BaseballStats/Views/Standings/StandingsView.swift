@@ -99,6 +99,13 @@ struct StandingsView: View {
                             modePicker
                         }
                         if stack.mode == .bracket {
+                            // An iPad's tabs take the title's place.
+                            if SideBySide.tabsFloat, horizontalSizeClass == .regular, let season = bracketVM.season {
+                                Text(Self.title(mode: .bracket, bracketSeason: season))
+                                    .font(.headline)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .padding(.top, 12)
+                            }
                             bracketContent
                         } else {
                             content

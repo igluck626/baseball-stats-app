@@ -130,9 +130,11 @@ struct PostseasonBracketView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    /// The champions stay on the left and the chosen year's bracket is beside them.
+    /// The champions stay on the left and the chosen year's bracket is beside them. An
+    /// upright iPad gives the bracket its whole width, which holds every round; an
+    /// unfolded Duo keeps the list and opens on the World Series (Isaac, 2026-12-31).
     private var twoPanes: Bool {
-        SideBySide.twoPanes(width: width, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+        (!SideBySide.tabsFloat || width >= 1000) && SideBySide.twoPanes(width: width, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
                             accessibilityText: typeSize.isAccessibilitySize)
     }
 
@@ -300,7 +302,7 @@ struct PostseasonBracketView: View {
         case .loaded(.bracket(let bracket)):
             // Modern (DS→LCS→WS) and LCS-era (LCS→WS) both render here; the
             // layout omits the columns a year doesn't have.
-            ModernBracketView(bracket: bracket, fitsWidth: twoPanes)
+            ModernBracketView(bracket: bracket, besideList: twoPanes)
         case .loaded(.classic(let year, let series)):
             ClassicWorldSeriesView(year: year, series: series)
         case .loaded(.list(let year, let series)):
@@ -320,15 +322,16 @@ struct PostseasonBracketView: View {
 /// winner is found — never fabricated.
 private struct ModernBracketView: View {
     let bracket: ModernBracket
-    /// Beside the champions: shrunk a little where that fits it all on.
-    var fitsWidth = false
+    /// Beside the champions: shrunk a little where that fits it all on, and where it
+    /// doesn't, opened on the World Series with the first round off to the left.
+    var besideList = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if typeSize.isAccessibilitySize {
             largeText
         } else {
-            BracketTreeCanvas(layout: Self.layout(bracket), fitsWidth: fitsWidth) { item in
+            BracketTreeCanvas(layout: Self.layout(bracket), fitsWidth: besideList, opensAtEnd: besideList) { item in
                 SeriesBox(series: item.cell, isFinal: item.isFinal)
             }
         }

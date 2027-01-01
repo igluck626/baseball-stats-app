@@ -3,10 +3,10 @@
 //  BaseballStats
 //
 //  One page or two: a wide window keeps a list on the left and shows what was
-//  chosen from it on the right. Leaders, Search, Award Voting, Playoff History
-//  and the Roster all use it (Isaac, 2026-12-31); Standings uses the same rule to
-//  put the AL beside the NL, and a player page with the window to itself to put
-//  his cards beside his career.
+//  chosen from it on the right. Leaders, Search's results, Award Voting and
+//  Playoff History use it (Isaac, 2026-12-31); Standings uses the same rule to put
+//  the AL beside the NL, and a player page with the window to itself, where that is
+//  wider still, to put his cards beside his career.
 //
 
 import SwiftUI
@@ -30,7 +30,15 @@ enum SideBySide {
 
     /// The left column of a player page with the window to itself: his bio and
     /// season cards, a phone's width. The career table takes the rest.
-    static func cardsWidth(window: CGFloat) -> CGFloat { window >= 1000 ? 400 : 343 }
+    static let cardsWidth: CGFloat = 400
+
+    /// A player page splits only from here, an iPad on its side. Any narrower, and
+    /// the career table beside the cards stopped before home runs.
+    static let minPlayerPageWidth: CGFloat = 1100
+
+    static func splitsPlayerPage(width: CGFloat, regular: Bool, accessibilityText: Bool) -> Bool {
+        width >= minPlayerPageWidth && twoPanes(width: width, regular: regular, accessibilityText: accessibilityText)
+    }
 
     /// The widest a two-column player page gets, on a 13-inch iPad.
     static let playerPageCap: CGFloat = 1240

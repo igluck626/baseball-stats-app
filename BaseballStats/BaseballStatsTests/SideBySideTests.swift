@@ -47,7 +47,7 @@ struct SideBySideTests {
         }
         #expect(!back(0, nil, 0))       // the shelves
         #expect(!back(1, 1, 0))         // a result
-        #expect(back(1, nil, 0))        // an Active Star, or a result whose search was cleared
+        #expect(back(1, nil, 0))        // a page opened from somewhere else
         #expect(back(2, 1, 0))          // a box score over a result
         #expect(!back(1, nil, 1))       // the ballot's winner
         #expect(!back(2, 2, 1))         // someone else on the ballot
@@ -116,11 +116,15 @@ struct SideBySideTests {
 
     /// A player page's cards keep a phone's width beside a table at least as wide.
     @Test func aPlayerPageFitsBothColumns() {
-        for window in [803.0, 834, 1133, 1210, 1376] {
-            let cards = SideBySide.cardsWidth(window: window)
-            #expect(cards >= 343)
-            #expect(min(window, SideBySide.playerPageCap) - cards - 48 > cards, "the career table's side")
+        for window in [1133.0, 1210, 1376] {
+            #expect(SideBySide.splitsPlayerPage(width: window, regular: true, accessibilityText: false))
+            #expect(min(window, SideBySide.playerPageCap) - SideBySide.cardsWidth - 48 > 640, "the career table's side")
         }
+        // An unfolded Duo and an upright iPad: the table would stop before home runs.
+        for window in [803.0, 834, 1032] {
+            #expect(!SideBySide.splitsPlayerPage(width: window, regular: true, accessibilityText: false))
+        }
+        #expect(!SideBySide.splitsPlayerPage(width: 1210, regular: true, accessibilityText: true))
     }
 
     /// Compare shows every player at once, each at least a phone's column wide.

@@ -97,7 +97,7 @@ struct SeasonStatsCard: View {
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 Text(stat.label).font(.subheadline).lineLimit(1).fixedSize()
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 valueText(value).fixedSize()
                 rank(stat).fixedSize()
             }

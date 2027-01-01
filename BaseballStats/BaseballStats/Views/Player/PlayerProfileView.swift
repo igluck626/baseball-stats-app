@@ -186,9 +186,9 @@ struct PlayerProfileScreen: View {
     /// His cards beside his career (see `SideBySide`), where the page has the
     /// window to itself. Overview is then the left column rather than a tab.
     private var twoColumns: Bool {
-        !listIsBeside && SideBySide.twoPanes(width: width,
-                                             regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
-                                             accessibilityText: typeSize.isAccessibilitySize)
+        !listIsBeside && SideBySide.splitsPlayerPage(
+            width: width, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+            accessibilityText: typeSize.isAccessibilitySize)
     }
     /// The tab on screen. `selectedTab` keeps Overview through two columns, so
     /// folding a Duo goes back to it.
@@ -900,7 +900,7 @@ struct PlayerProfileScreen: View {
     }
 
     /// The left column with its side padding.
-    private var cardsColumn: CGFloat { SideBySide.cardsWidth(window: width) + 32 }
+    private var cardsColumn: CGFloat { SideBySide.cardsWidth + 32 }
 
     /// His places on the all-time lists; nothing for a player on none of them.
     private var allTimeRankings: some View {
