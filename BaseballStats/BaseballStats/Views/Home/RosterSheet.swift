@@ -34,10 +34,8 @@ struct RosterSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// Brightened team color for team-tinted text/accents in dark mode.
-    private var headerTint: Color {
-        colorScheme == .dark ? tint.brightenedForDarkText() : tint
-    }
+    /// The team color as it reads on this sheet: section headings and positions.
+    private var textTint: Color { tint.readableSheetText(dark: colorScheme == .dark) }
 
     enum RosterMode: String, Hashable { case hitters, pitchers }
     @State private var mode: RosterMode = .hitters
@@ -241,13 +239,13 @@ struct RosterSheet: View {
                 // without sacrificing label legibility. Brightened in dark
                 // mode so dark team colors stay readable.
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(headerTint)
+                    .fill(textTint)
                     .frame(width: 3, height: 13)
                 Text(sectionTitle(group))
                     .font(.caption.weight(.bold))
                     .tracking(0.8)
                     .accessibilityAddTraits(.isHeader)
-                    .foregroundStyle(headerTint)
+                    .foregroundStyle(textTint)
             }
             Divider().overlay(Color(.systemGray4))
         }
@@ -315,6 +313,8 @@ struct RosterSheet: View {
                 Text(value)
                     .font(.subheadline)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.primary)
                     .frame(width: columns.width(statColumns[idx]), alignment: .trailing)
             }
@@ -344,7 +344,7 @@ struct RosterSheet: View {
             // rendered "RELIEF PITCHER" in a column of RP and SP.
             Text(PositionAbbreviation.canonical(player.position).uppercased())
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(tint)
+                .foregroundStyle(textTint)
         } else {
             Text("—")
                 .font(.subheadline.weight(.bold))
@@ -541,10 +541,12 @@ struct RosterColumns: Equatable {
     private static func base(_ stat: String) -> CGFloat {
         switch stat {
         case "WAR":                     return 38
-        case "AVG", "OBP", "SLG", "OPS", "ERA": return 44
-        case "WHIP", "IP":              return 48
+        case "AVG", "OBP", "SLG":       return 44
+        // Room for "1.081" and "10.80" beside the column before.
+        case "OPS", "ERA", "WHIP", "IP": return 48
         case "HR", "2B", "3B":          return 32
         case "RBI", "SO", "AB":         return 36
+        case "SB":                      return 30
         case "W", "L":                  return 28
         default:                        return 34
         }

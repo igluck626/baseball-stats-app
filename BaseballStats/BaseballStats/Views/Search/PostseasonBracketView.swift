@@ -498,7 +498,7 @@ private struct PostseasonListRow: View {
                 teamLabel(code: series.winner, games: series.winnerGames, isWinner: true)
                 Text("def.")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 teamLabel(code: series.loser, games: series.loserGames, isWinner: false)
                 Spacer(minLength: 0)
             }
@@ -582,7 +582,7 @@ private struct ChampionRow: View {
             teamLabel(code: champion.winner, isWinner: true)
             Text("def.")
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             teamLabel(code: champion.loser, isWinner: false)
 
             Spacer(minLength: 4)

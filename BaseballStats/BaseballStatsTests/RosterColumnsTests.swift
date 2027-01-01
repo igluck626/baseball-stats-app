@@ -26,6 +26,8 @@ struct RosterColumnsTests {
     @Test func aDuoHasTenAndAnIPadAFullLine() {
         #expect(count(640) == 10 && count(640, pitchers: true) == 10)
         #expect(count(920) == 16 && count(920, pitchers: true) == 15)
+        // The narrowest upright iPad that had them all.
+        #expect(count(820) == 16 && count(820, pitchers: true) == 15)
     }
 
     @Test func largerTextTakesColumnsAway() {

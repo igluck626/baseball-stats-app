@@ -69,9 +69,13 @@ struct TeamHistorySheet: View {
     /// recycle, but a sheet-level set is stable).
     @State private var expandedYears: Set<Int> = []
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var tint: Color {
         TeamColors.color(for: entry.lahmanCode) ?? .accentColor
     }
+    /// The same as it reads on this sheet's gray cards.
+    private var textTint: Color { tint.readableSheetText(dark: colorScheme == .dark) }
 
     /// World Series border tint — gold (#FFD700-ish) at 0.8 opacity.
     /// Pulled out so the value lives in one place rather than being
@@ -135,7 +139,7 @@ struct TeamHistorySheet: View {
             } else if vm.awardsPhase == .failed && vm.teamAwards.isEmpty {
                 LoadFailedView(title: "Couldn't load awards", retry: retry)
             } else {
-                AwardsSection(awards: vm.teamAwards, tint: tint, path: $path)
+                AwardsSection(awards: vm.teamAwards, tint: tint, textTint: textTint, path: $path)
             }
         }
     }
@@ -169,7 +173,7 @@ struct TeamHistorySheet: View {
                         YearCard(
                             row:           row,
                             postseason:    postseasonByYear[year] ?? [],
-                            tint:          tint,
+                            tint:          textTint,
                             wsBorderColor: Self.worldSeriesBorder,
                             isExpanded:    expandedYears.contains(year),
                             onToggleExpand: {
@@ -219,7 +223,9 @@ struct TeamHistorySheet: View {
 private struct AwardsSection: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let awards: [TeamAwardGroup]
+    /// Fills the selected award's button.
     let tint: Color
+    let textTint: Color
     @Binding var path: NavigationPath
 
     /// Currently-selected award pill. Empty until the first `.task`
@@ -319,7 +325,7 @@ private struct AwardsSection: View {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(selected ? tint : Color(.systemFill).opacity(0.35))
                             )
-                            .foregroundStyle(selected ? .white : .primary)
+                            .foregroundStyle(selected ? tint.letterColor : .primary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -361,7 +367,7 @@ private struct AwardsSection: View {
     /// style: plain bold text, no background fill, a `Divider()`
     /// underneath separating it from the rows.
     private func header(for group: TeamAwardGroup) -> some View {
-        let style = Self.style(for: group.award, tint: tint)
+        let style = Self.style(for: group.award, tint: textTint)
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: style.icon)
@@ -439,7 +445,7 @@ private struct AwardsSection: View {
                 Text(String(w.year))
                     .font(.body.weight(.bold))
                     .monospacedDigit()
-                    .foregroundStyle(tint)
+                    .foregroundStyle(textTint)
                     .underline()
                     .frame(width: typeSize.isAccessibilitySize ? nil : 52, alignment: .leading)
             }
@@ -448,7 +454,7 @@ private struct AwardsSection: View {
             Text(String(w.year))
                 .font(.body.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(tint)
+                .foregroundStyle(textTint)
                 .frame(width: typeSize.isAccessibilitySize ? nil : 52, alignment: .leading)
         }
     }

@@ -699,6 +699,7 @@ struct PlayerCompareView: View {
     /// How much bigger the table's text is than at the default size: its columns
     /// and rows grow with it, never below their default widths.
     @ScaledMetric(relativeTo: .subheadline) private var textUnit: CGFloat = 1
+    @ScaledMetric(relativeTo: .headline) private var removeSize: CGFloat = 18
     private var scale: CGFloat { max(1, textUnit) }
     /// Passed explicitly (not `@EnvironmentObject`) because environment objects
     /// don't reliably cross the `.sheet` boundary — the same reason
@@ -1256,7 +1257,7 @@ struct PlayerCompareView: View {
             vm.remove(player)
         } label: {
             Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 18))
+                .font(.system(size: typeSize.isAccessibilitySize ? min(removeSize, 40) : 18))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.secondary)
                 .padding(6)

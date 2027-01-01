@@ -1354,7 +1354,7 @@ private struct CompactGameStripCard: View {
                 .foregroundStyle(.secondary)
             Text(HomeGameUtils.shortRelativeDate(game: game))
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(tint.readableTeamText(dark: colorScheme == .dark))
         }
     }
 }

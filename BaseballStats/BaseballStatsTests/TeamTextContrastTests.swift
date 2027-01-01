@@ -29,6 +29,18 @@ struct TeamTextContrastTests {
         }
     }
 
+    /// The Roster's positions and the History sheet's years, and "DIV" on its capsule.
+    @Test(arguments: [false, true])
+    func everyClubReadsOnTheGraySheets(dark: Bool) {
+        for code in TeamColors.canonicalCodes {
+            let c = TeamColors.sheetTextRGB(from: base(code), dark: dark)
+            let card = dark ? TeamColors.sheetCard.dark : TeamColors.sheetCard.light
+            let pill = c.over(card, opacity: TeamColors.sheetPillWash).rounded
+            #expect(TeamColors.contrast(c, card) >= 4.5, "\(code) \(dark ? "dark" : "light") on the card")
+            #expect(TeamColors.contrast(c, pill) >= 4.5, "\(code) \(dark ? "dark" : "light") on the capsule")
+        }
+    }
+
     @Test func aColourThatReadsIsUntouched() {
         for code in ["LAD", "NYY", "DET", "TEX", "BOS"] {
             #expect(TeamColors.textRGB(from: base(code), dark: false) == base(code), "\(code)")

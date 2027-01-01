@@ -410,14 +410,40 @@ extension TeamColors {
         let end = dark ? RGB(r: 255, g: 255, b: 255) : RGB(r: 0, g: 0, b: 0)
         return steps(from: base, dark: dark).first(where: reads) ?? end
     }
+
+    /// The Roster and History sheets' neutral grays as drawn, at their hardest: a
+    /// History card in dark mode (the Roster's page is 45), the Roster's page in
+    /// light. Sampled from simulator screenshots, 2027-01-01.
+    static let sheetCard = (light: RGB(r: 245, g: 245, b: 245), dark: RGB(r: 54, g: 54, b: 54))
+    /// How much of the text's own colour fills the capsule around "DIV".
+    static let sheetPillWash = 0.2
+
+    /// The team's colour as text on those grays, where `textRGB`'s darker,
+    /// team-tinted surface would let it stop too soon.
+    static func sheetTextRGB(from base: RGB, dark: Bool) -> RGB {
+        let card = dark ? sheetCard.dark : sheetCard.light
+        func reads(_ c: RGB) -> Bool { contrast(c, c.over(card, opacity: sheetPillWash).rounded) >= textTarget }
+        if reads(base) { return base }
+        let end = dark ? RGB(r: 255, g: 255, b: 255) : RGB(r: 0, g: 0, b: 0)
+        return steps(from: base, dark: dark).first(where: reads) ?? end
+    }
 }
 
 extension Color {
     /// This team colour, readable as text on a team-tinted card. See `TeamColors.textRGB`.
     func readableTeamText(dark: Bool) -> Color {
+        moved { TeamColors.textRGB(from: $0, dark: dark) }
+    }
+
+    /// The same on a plain gray sheet (Roster, History). See `TeamColors.sheetTextRGB`.
+    func readableSheetText(dark: Bool) -> Color {
+        moved { TeamColors.sheetTextRGB(from: $0, dark: dark) }
+    }
+
+    private func moved(_ rule: (TeamColors.RGB) -> TeamColors.RGB) -> Color {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
         func channel(_ x: CGFloat) -> Double { min(max(Double(x) * 255, 0), 255).rounded() }
-        return TeamColors.textRGB(from: .init(r: channel(r), g: channel(g), b: channel(b)), dark: dark).color
+        return rule(.init(r: channel(r), g: channel(g), b: channel(b))).color
     }
 }
