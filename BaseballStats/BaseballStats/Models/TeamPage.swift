@@ -86,6 +86,7 @@ struct TeamRosterEntry: Decodable {
     let stats: TeamRosterStats?
 }
 
+/// A batting line or a pitching line (`TeamRosterEntry.is_pitcher`).
 struct TeamRosterStats: Decodable, Hashable {
     let g: Int?
     let avg: Double?
@@ -97,6 +98,22 @@ struct TeamRosterStats: Decodable, Hashable {
     let so: Int?
     let whip: Double?
     let war: Double?
+    // The wide Roster table's extra columns; absent from a server older than they are.
+    var ab: Int? = nil
+    var r: Int? = nil
+    var h: Int? = nil
+    var doubles: Int? = nil
+    var triples: Int? = nil
+    var sb: Int? = nil
+    var bb: Int? = nil
+    var obp: Double? = nil
+    var slg: Double? = nil
+    var l: Int? = nil
+    var gs: Int? = nil
+    var sv: Int? = nil
+    /// Decimal thirds (200.667).
+    var ip: Double? = nil
+    var er: Int? = nil
 }
 
 struct TeamInjuryEntry: Decodable {

@@ -1017,12 +1017,9 @@ final class HomeViewModel: ObservableObject {
                 position:     e.position ?? "",
                 jersey:       e.jersey,
                 resolved:     e.player,
-                currentStats: e.stats.map {
-                    PlayerStatLine(avg: $0.avg, hr: $0.hr, rbi: $0.rbi, ops: $0.ops,
-                                   era: $0.era, w: $0.w, so: $0.so, whip: $0.whip,
-                                   g: $0.g, war: $0.war)
-                },
+                currentStats: e.stats,
                 scope:        e.scope,
+                isPitcher:    e.is_pitcher,
             )
         }
     }
@@ -1157,29 +1154,6 @@ struct FavoritePlayerDisplay: Identifiable, Hashable {
     var id: Int { player.player_id }
 }
 
-/// Current-season stat snapshot for a roster player. Only one side
-/// (batter or pitcher) is populated for each entry — the empty side
-/// stays nil. The UI picks the right side off `position`.
-struct PlayerStatLine: Hashable {
-    // Batters
-    let avg: Double?
-    let hr:  Int?
-    let rbi: Int?
-    let ops: Double?
-    // Pitchers
-    let era:  Double?
-    let w:    Int?
-    let so:   Int?
-    let whip: Double?
-    /// Games (appearances). Populated for pitchers — used by the
-    /// roster sheet to sort relievers by usage. nil for batters.
-    let g:    Int?
-    /// bref WAR — populated for both sides from the `advanced` block
-    /// on the current-stats response. Surfaced as the leading column
-    /// on the Roster sheet's tables.
-    let war: Double?
-}
-
 /// One row in the roster strip / sheet. Keeps both the BDL id (for
 /// the source row) and the resolved MLBAM id (for navigation into
 /// the existing profile view). `currentStats` is nil until the
@@ -1204,12 +1178,14 @@ struct RosterPlayer: Identifiable, Hashable {
     /// nav route takes a `PlayerSearchResult`). nil when resolution
     /// failed.
     let resolved: PlayerSearchResult?
-    let currentStats: PlayerStatLine?
+    let currentStats: TeamRosterStats?
     /// "team": `currentStats` is his line for this team. "all_teams": his
     /// whole season, because his line for this team couldn't be trusted (his
     /// stints don't add up to his season). The server decides; see
     /// `team_page.roster_stats`.
     var scope: String? = nil
+    /// Whether `currentStats` is a pitching line.
+    var isPitcher = false
     var id: Int { bdl_id }
 
     var isAllTeams: Bool { scope == "all_teams" }

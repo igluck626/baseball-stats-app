@@ -176,6 +176,17 @@ def _div(a, b):
     return a / b if b else None
 
 
+# The wide Roster table's extra columns (iPad, unfolded Duo), copied as stored: the
+# line's key -> the season and stint rows' column. NULL stays null.
+_BAT_MORE = {"ab": "AB", "r": "R", "h": "H", "doubles": "doubles", "triples": "triples",
+             "sb": "SB", "bb": "BB"}
+_PIT_MORE = {"l": "L", "gs": "GS", "sv": "SV", "ip": "IP", "h": "H", "r": "R", "er": "ER", "bb": "BB"}
+
+
+def _more(row: dict, pitcher: bool) -> dict:
+    return {k: row.get(c) for k, c in (_PIT_MORE if pitcher else _BAT_MORE).items()}
+
+
 def _team_batting(st: dict) -> dict:
     ab, h, bb = st.get("AB") or 0, st.get("H") or 0, st.get("BB") or 0
     hbp, sf = st.get("HBP") or 0, st.get("SF") or 0
@@ -184,26 +195,28 @@ def _team_batting(st: dict) -> dict:
     obp, slg = _div(h + bb + hbp, ab + bb + hbp + sf), _div(tb, ab)
     return {"g": st.get("G"), "avg": _div(h, ab), "hr": st.get("HR"), "rbi": st.get("RBI"),
             "ops": (obp + slg) if obp is not None and slg is not None else None,
-            "era": None, "w": None, "so": None, "whip": None, "war": None}
+            "era": None, "w": None, "so": st.get("SO"), "whip": None, "war": None,
+            "obp": obp, "slg": slg, **_more(st, False)}
 
 
 def _team_pitching(st: dict) -> dict:
     o = outs(st.get("IP"))
-    return {"g": st.get("G"), "avg": None, "hr": None, "rbi": None, "ops": None,
+    return {"g": st.get("G"), "avg": None, "hr": st.get("HR"), "rbi": None, "ops": None,
             "era": _div(27.0 * (st.get("ER") or 0), o), "w": st.get("W") or 0,
             "so": st.get("SO"), "whip": _div(3.0 * ((st.get("BB") or 0) + (st.get("H") or 0)), o),
-            "war": None}
+            "war": None, **_more(st, True)}
 
 
 def _season_line(standard: dict, advanced: dict, pitcher: bool) -> dict:
-    """The line the roster has always shown, from the season row."""
+    """His line from the season row."""
     if pitcher:
-        return {"g": standard.get("G"), "avg": None, "hr": None, "rbi": None, "ops": None,
+        return {"g": standard.get("G"), "avg": None, "hr": standard.get("HR"), "rbi": None, "ops": None,
                 "era": standard.get("ERA"), "w": standard.get("W") or 0, "so": standard.get("SO"),
-                "whip": standard.get("WHIP"), "war": advanced.get("WAR")}
-    return {"g": None, "avg": standard.get("BA"), "hr": standard.get("HR"), "rbi": standard.get("RBI"),
-            "ops": standard.get("OPS"), "era": None, "w": None, "so": None, "whip": None,
-            "war": advanced.get("WAR")}
+                "whip": standard.get("WHIP"), "war": advanced.get("WAR"), **_more(standard, True)}
+    return {"g": standard.get("G"), "avg": standard.get("BA"), "hr": standard.get("HR"), "rbi": standard.get("RBI"),
+            "ops": standard.get("OPS"), "era": None, "w": None, "so": standard.get("SO"), "whip": None,
+            "war": advanced.get("WAR"), "obp": standard.get("OBP"), "slg": standard.get("SLG"),
+            **_more(standard, False)}
 
 
 def roster_stats(team: str, stints: list[dict], season: Optional[dict], pitcher: bool):

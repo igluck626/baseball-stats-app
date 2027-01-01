@@ -125,6 +125,9 @@ check("traded, adds up: this team's stint (.300 over 200 AB), not the season",
       scope == "team" and line["avg"] == 0.3 and line["hr"] == 8 and line["g"] == 60, (scope, line))
 check("its OPS is built from the stint: (H+BB+HBP)/(AB+BB+HBP+SF) + TB/AB",
       abs(line["ops"] - ((60 + 20 + 2) / (200 + 20 + 2 + 2) + tb / 200)) < 1e-9, line["ops"])
+check("the wide table's extra columns are the stint's too, and an unknown one stays null",
+      (line["ab"], line["h"], line["doubles"], line["bb"]) == (200, 60, 12, 20) and line["sb"] is None
+      and abs(line["obp"] + line["slg"] - line["ops"]) < 1e-9, line)
 check("and WAR is null: it is stored per season, not per team", line["war"] is None)
 short = copy.deepcopy(traded)
 short[0]["H"] -= 1
@@ -151,6 +154,8 @@ scope, line = tp.roster_stats("LAN", p_traded, {"standard": SEASON_PIT, "advance
 check("innings add up as outs from thirds: 20.333 + 37.667 = 58.0", scope == "team", (scope, line))
 check("this team's ERA from its stint: 27 x 10 ER / 113 outs",
       abs(line["era"] - 27 * 10 / 113) < 1e-9 and line["war"] is None, line)
+check("a pitcher's extra columns are this team's stint", (line["ip"], line["h"], line["er"], line["bb"])
+      == (37.667, 25, 10, 12) and line["sv"] is None, line)
 notation = copy.deepcopy(p_traded)
 notation[0]["IP"], notation[1]["IP"] = 20.1, 37.2    # baseball notation, the nightly's old output
 check("innings in baseball notation don't add up, so the line falls back to all teams",

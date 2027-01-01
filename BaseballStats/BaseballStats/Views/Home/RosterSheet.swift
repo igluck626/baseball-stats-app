@@ -47,23 +47,12 @@ struct RosterSheet: View {
     /// across both. Sized for 2–3 char positions ("SS" / "RHP" / "DH").
     private static let positionWidth: CGFloat = 40
 
-    /// Per-stat fixed widths shared by the per-section column header
-    /// and every data row so values stack into clean columns. Name +
-    /// position is flex (`maxWidth: .infinity`); stat cells right-
-    /// align to the same width on both rows.
-    private func statColumnWidth(_ stat: String) -> CGFloat {
-        switch stat {
-        case "WAR":  return 38
-        case "AVG":  return 44
-        case "HR":   return 32
-        case "RBI":  return 36
-        case "OPS":  return 44
-        case "ERA":  return 44
-        case "W":    return 28
-        case "SO":   return 36
-        case "WHIP": return 48
-        default:     return 44
-        }
+    /// The sheet's own width, which decides how many stats the table has room for.
+    @State private var width: CGFloat = 0
+    @ScaledMetric(relativeTo: .subheadline) private var textScale: CGFloat = 1
+
+    private var columns: RosterColumns {
+        .fit(width: width, pitchers: mode == .pitchers, textScale: textScale)
     }
 
     private var tint: Color {
@@ -92,15 +81,13 @@ struct RosterSheet: View {
         return playersIn(.other).isEmpty ? known : known + [.other]
     }
 
+    /// The accessibility sizes stack each player's numbers under his name, so they keep the short set.
     private var statColumns: [String] {
-        switch mode {
-        case .hitters:  return ["WAR", "AVG", "HR",  "RBI", "OPS"]
-        case .pitchers: return ["WAR", "ERA", "W",   "SO",  "WHIP"]
-        }
+        typeSize.isAccessibilitySize ? RosterColumns.short(pitchers: mode == .pitchers) : columns.stats
     }
 
     /// One page at every size: a player opens over the table (Isaac, 2026-12-31),
-    /// which beside him had room for only three of its five stats.
+    /// which beside him had room for only three stats. A wide sheet has more of them.
     var body: some View {
         NavigationStack(path: $path) {
             table
@@ -148,6 +135,7 @@ struct RosterSheet: View {
 
             tableContent
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     @ViewBuilder
@@ -219,7 +207,7 @@ struct RosterSheet: View {
     /// Per-section column legend — repeats under every position
     /// header so the user always sees what `3.2 .285 8 31 .881`
     /// means without scrolling back to the top of the sheet. Widths
-    /// mirror `row`'s stat cells via `statColumnWidth(_:)` so the
+    /// mirror `row`'s stat cells via `RosterColumns.width(_:)` so the
     /// labels line up over their values.
     private var columnHeaderRow: some View {
         HStack(spacing: 0) {
@@ -231,7 +219,7 @@ struct RosterSheet: View {
                 .padding(.leading, 8)
             ForEach(statColumns, id: \.self) { col in
                 Text(col)
-                    .frame(width: statColumnWidth(col), alignment: .trailing)
+                    .frame(width: columns.width(col), alignment: .trailing)
             }
         }
         .font(.caption2.weight(.bold))
@@ -290,7 +278,7 @@ struct RosterSheet: View {
         SpokenStats.line(zip(statColumns, statValues(for: p)).map { (stat: $0, value: $1) })
     }
 
-    /// Table row: name + position chip on the left, five fixed-width
+    /// Table row: name + position chip on the left, fixed-width
     /// stat cells right-aligned to match the per-section column-
     /// header row. No navigation chevron — rows are still tappable
     /// (the `NavigationLink` wrapper supplies the hit target).
@@ -328,7 +316,7 @@ struct RosterSheet: View {
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(.primary)
-                    .frame(width: statColumnWidth(statColumns[idx]), alignment: .trailing)
+                    .frame(width: columns.width(statColumns[idx]), alignment: .trailing)
             }
         }
         .padding(.horizontal, 16)
@@ -465,18 +453,37 @@ struct RosterSheet: View {
     /// — "3.2", "0.4", "-0.1".
     private func statValues(for player: RosterPlayer) -> [String] {
         let s = player.currentStats
+        // A player whose position can't be read is listed under both sides, but he has
+        // one line: a hitter's hits are not hits allowed.
+        let hisSide = player.isPitcher == (mode == .pitchers)
         return statColumns.map { stat in
+            if stat == "WAR" { return formatLeaderValue(s?.war, stat: stat) }
+            guard hisSide, let s else { return "—" }
             switch stat {
-            case "WAR":  formatLeaderValue(s?.war, stat: stat)
-            case "AVG":  formatLeaderValue(s?.avg, stat: stat)
-            case "HR":   formatStatInt(s?.hr)
-            case "RBI":  formatStatInt(s?.rbi)
-            case "OPS":  formatLeaderValue(s?.ops, stat: stat)
-            case "ERA":  formatLeaderValue(s?.era, stat: stat)
-            case "W":    formatStatInt(s?.w)
-            case "SO":   formatStatInt(s?.so)
-            case "WHIP": formatLeaderValue(s?.whip, stat: stat)
-            default:     "—"
+            case "AVG":  return formatLeaderValue(s.avg, stat: stat)
+            case "OBP":  return formatLeaderValue(s.obp, stat: stat)
+            case "SLG":  return formatLeaderValue(s.slg, stat: stat)
+            case "OPS":  return formatLeaderValue(s.ops, stat: stat)
+            case "ERA":  return formatLeaderValue(s.era, stat: stat)
+            case "WHIP": return formatLeaderValue(s.whip, stat: stat)
+            case "IP":   return StatNumber.innings(s.ip)
+            case "G":    return formatStatInt(s.g)
+            case "AB":   return formatStatInt(s.ab)
+            case "R":    return formatStatInt(s.r)
+            case "H":    return formatStatInt(s.h)
+            case "2B":   return formatStatInt(s.doubles)
+            case "3B":   return formatStatInt(s.triples)
+            case "HR":   return formatStatInt(s.hr)
+            case "RBI":  return formatStatInt(s.rbi)
+            case "SB":   return formatStatInt(s.sb)
+            case "BB":   return formatStatInt(s.bb)
+            case "SO":   return formatStatInt(s.so)
+            case "W":    return formatStatInt(s.w)
+            case "L":    return formatStatInt(s.l)
+            case "GS":   return formatStatInt(s.gs)
+            case "SV":   return formatStatInt(s.sv)
+            case "ER":   return formatStatInt(s.er)
+            default:     return "—"
             }
         }
     }
@@ -487,5 +494,59 @@ struct RosterSheet: View {
     private func formatStatInt(_ v: Int?) -> String {
         guard let v else { return "—" }
         return StatNumber.grouped(v)
+    }
+}
+
+/// The Roster table's stats for the width it has (Isaac, 2027-01-01): five on a phone,
+/// ten on an unfolded Duo, a full line on an iPad. The wider sets run in the career
+/// table's order.
+struct RosterColumns: Equatable {
+    let stats: [String]
+    private let scale: CGFloat
+    private let extra: CGFloat
+
+    static func short(pitchers: Bool) -> [String] {
+        pitchers ? ["WAR", "ERA", "W", "SO", "WHIP"] : ["WAR", "AVG", "HR", "RBI", "OPS"]
+    }
+
+    private static func wider(pitchers: Bool) -> [[String]] {
+        pitchers
+            ? [["WAR", "W", "L", "ERA", "G", "GS", "SV", "IP", "H", "R", "ER", "HR", "BB", "SO", "WHIP"],
+               ["WAR", "W", "L", "ERA", "G", "GS", "SV", "IP", "SO", "WHIP"]]
+            : [["WAR", "G", "AB", "R", "H", "2B", "3B", "HR", "RBI", "SB", "BB", "SO", "AVG", "OBP", "SLG", "OPS"],
+               ["WAR", "G", "R", "HR", "RBI", "SB", "AVG", "OBP", "SLG", "OPS"]]
+    }
+
+    /// Margins, the position column, and a full name.
+    private static let margins: CGFloat = 80
+    private static let name: CGFloat = 150
+    /// Spare width goes here first, so "Yoshinobu Yamamoto" needn't shrink.
+    private static let longName: CGFloat = 25
+
+    /// The fullest set that leaves room for a name; width to spare opens the columns up.
+    static func fit(width: CGFloat, pitchers: Bool, textScale: CGFloat) -> RosterColumns {
+        let scale = max(1, textScale)
+        for stats in wider(pitchers: pitchers) {
+            let spare = width - margins - (name + stats.reduce(0) { $0 + base($1) }) * scale
+            if spare >= 0 {
+                return RosterColumns(stats: stats, scale: scale, extra: min(12, max(0, spare - longName) / CGFloat(stats.count)))
+            }
+        }
+        return RosterColumns(stats: short(pitchers: pitchers), scale: 1, extra: 0)
+    }
+
+    /// The same for the heading and every row, so the numbers stack.
+    func width(_ stat: String) -> CGFloat { Self.base(stat) * scale + extra }
+
+    private static func base(_ stat: String) -> CGFloat {
+        switch stat {
+        case "WAR":                     return 38
+        case "AVG", "OBP", "SLG", "OPS", "ERA": return 44
+        case "WHIP", "IP":              return 48
+        case "HR", "2B", "3B":          return 32
+        case "RBI", "SO", "AB":         return 36
+        case "W", "L":                  return 28
+        default:                        return 34
+        }
     }
 }
