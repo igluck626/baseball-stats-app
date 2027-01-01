@@ -477,7 +477,7 @@ struct PlayerProfileScreen: View {
         }
         // Cross-player comparison, seeded with this player on the side
         // currently being viewed (two-way players join the right career).
-        .sheet(isPresented: $showingPlayerCompare) {
+        .comparePresentation(isPresented: $showingPlayerCompare) {
             PlayerCompareView(
                 navigation: boxScoreContext?.navigation,
                 liveStore: boxScoreContext?.liveStore,

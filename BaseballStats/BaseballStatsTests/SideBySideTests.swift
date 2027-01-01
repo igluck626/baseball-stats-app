@@ -122,4 +122,15 @@ struct SideBySideTests {
             #expect(min(window, SideBySide.playerPageCap) - cards - 48 > cards, "the career table's side")
         }
     }
+
+    /// Compare shows every player at once, each at least a phone's column wide.
+    @Test func compareFitsEveryPlayer() {
+        for content: CGFloat in [771, 802, CompareColumns.cap - 32] {
+            for players in 1...4 {
+                let column = CompareColumns.column(content: content, players: players, scale: 1)
+                #expect(column >= 118)
+                #expect(66 + column * CGFloat(players) <= content + 0.01)
+            }
+        }
+    }
 }

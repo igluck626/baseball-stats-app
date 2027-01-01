@@ -98,9 +98,10 @@ struct SideBySideBackButton: View {
 /// allows up to this size, which an iPad in portrait cuts to the window's width. A phone ignores it.
 struct SideBySideSheetSizing: PresentationSizing {
     let wide: Bool
+    var width: CGFloat = 1180
 
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
         let page: PagePresentationSizing = .page
-        return wide ? ProposedViewSize(width: 1180, height: 1100) : page.proposedSize(for: root, context: context)
+        return wide ? ProposedViewSize(width: width, height: 1100) : page.proposedSize(for: root, context: context)
     }
 }

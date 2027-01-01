@@ -679,6 +679,18 @@ private enum CompareLayout {
     // the wash and the rule, and the club is named in text.
 }
 
+/// How a wide window lays the comparison out (see `SideBySide`): the phone's one
+/// table, with every player in view.
+enum CompareColumns {
+    /// The widest the page gets: past this a stat's numbers drift apart.
+    static let cap: CGFloat = 860
+
+    /// One player's width, the stat names taken off.
+    static func column(content: CGFloat, players: Int, scale: CGFloat) -> CGFloat {
+        max(0, (content - CompareLayout.labelWidth * scale - 14) / CGFloat(max(1, players)))
+    }
+}
+
 // MARK: - Main view
 
 struct PlayerCompareView: View {
@@ -704,6 +716,14 @@ struct PlayerCompareView: View {
     @State private var path = NavigationPath()
     @StateObject private var vm: PlayerCompareViewModel
     @State private var showingSearch = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The page's measured width: a phone's scrolling table, or every column at once.
+    @State private var width: CGFloat = 0
+    private var wide: Bool {
+        SideBySide.twoPanes(width: width, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                            accessibilityText: typeSize.isAccessibilitySize)
+    }
     /// Player id of the column currently under a drag, for the drop-target
     /// highlight. nil when nothing is being targeted.
     @State private var dropTargetId: Int?
@@ -735,23 +755,33 @@ struct PlayerCompareView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 16) {
-                    modePicker
+                    if wide {
+                        // Beside the modes: under a wide table it is a long way from the names.
+                        HStack(alignment: .top, spacing: 16) {
+                            modePicker
+                            if !vm.players.isEmpty { addPlayerPill }
+                        }
+                    } else {
+                        modePicker
+                    }
                     if vm.players.isEmpty {
                         emptyPrompt
                     } else {
-                        if typeSize.isAccessibilitySize { stackedComparison } else { comparisonCard }
+                        if typeSize.isAccessibilitySize { stackedComparison } else if wide { wideComparison } else { comparisonCard() }
                         if !vm.hasComparison {
                             Text("Add at least one more \(typeNoun) to compare.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    addPlayerButton
+                    if !wide || vm.players.isEmpty { addPlayerButton }
                 }
                 .padding(16)
+                .readableContentWidth(wide ? CompareColumns.cap : .infinity)
             }
             .task { await vm.loadStartingPlayerIfNeeded() }
             .navigationTitle("Compare Players")
+            .modifier(KeepsTitleBar(on: wide))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -784,6 +814,8 @@ struct PlayerCompareView: View {
                 Text(vm.addError ?? "")
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .presentationSizing(SideBySideSheetSizing(wide: !typeSize.isAccessibilitySize, width: CompareColumns.cap))
     }
 
     private var typeNoun: String {
@@ -947,9 +979,34 @@ struct PlayerCompareView: View {
         }
     }
 
+    /// The same, as a button the height of the mode picker.
+    @ViewBuilder
+    private var addPlayerPill: some View {
+        if vm.canAddMore {
+            Button { showingSearch = true } label: {
+                Label("Add Player", systemImage: "plus.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 32)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .disabled(vm.isAdding)
+        }
+    }
+
     // MARK: Comparison table
 
-    private var comparisonCard: some View {
+    /// Every player in view, in one table as wide as the page.
+    private var wideComparison: some View {
+        comparisonCard(column: CompareColumns.column(content: min(width, CompareColumns.cap) - 32,
+                                                     players: vm.players.count, scale: scale))
+    }
+
+    /// `column` fixes the players' width and drops the sideways scroll; nil is the phone's table.
+    private func comparisonCard(column: CGFloat? = nil) -> some View {
         // Compute the mode/range-aware values once per render; shared by
         // every cell and by the best-value resolution.
         let values = vm.displayValues()
@@ -982,19 +1039,32 @@ struct PlayerCompareView: View {
             }
             .zIndex(1)
 
-            // Player columns — scroll horizontally when 3–4 players
-            // overflow the screen.
-            ScrollView(.horizontal, showsIndicators: false) {
+            if let column {
                 HStack(spacing: 0) {
                     ForEach(vm.players) { player in
-                        playerColumn(player, values: values)
-                        if player.id != vm.players.last?.id {
-                            Divider().opacity(0.3)
-                        }
+                        playerColumn(player, column: column, values: values)
+                            .overlay(alignment: .trailing) {
+                                if player.id != vm.players.last?.id {
+                                    Rectangle().fill(Color(.separator)).opacity(0.3).frame(width: 0.5)
+                                }
+                            }
                     }
-                    if vm.canAddMore { addTile }
                 }
-                .animation(.spring(response: 0.3), value: vm.players)
+            } else {
+                // Player columns — scroll horizontally when 3–4 players
+                // overflow the screen.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(vm.players) { player in
+                            playerColumn(player, column: CompareLayout.columnWidth * scale, values: values)
+                            if player.id != vm.players.last?.id {
+                                Divider().opacity(0.3)
+                            }
+                        }
+                        if vm.canAddMore { addTile }
+                    }
+                    .animation(.spring(response: 0.3), value: vm.players)
+                }
             }
         }
         .background(.ultraThinMaterial)
@@ -1098,6 +1168,7 @@ struct PlayerCompareView: View {
 
     private func playerColumn(
         _ player: ComparePlayer,
+        column: CGFloat,
         values: [Int: [String: Double?]],
     ) -> some View {
         VStack(spacing: 0) {
@@ -1130,7 +1201,7 @@ struct PlayerCompareView: View {
                 if idx != vm.stats.count - 1 { Divider().opacity(0.3) }
             }
         }
-        .frame(width: CompareLayout.columnWidth * scale)
+        .frame(width: column)
     }
 
     /// Holds a name tile at the top of the screen while its column scrolls by,
@@ -1207,7 +1278,8 @@ struct PlayerCompareView: View {
             .font(.subheadline.weight(best ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(.primary)
-            .frame(width: CompareLayout.columnWidth * scale, height: CompareLayout.rowHeight * scale)
+            .frame(maxWidth: .infinity)
+            .frame(height: CompareLayout.rowHeight * scale)
             .background {
                 if best {
                     // Subtle inset gold pill — reads as a quiet highlight,
@@ -1284,6 +1356,51 @@ struct PlayerCompareView: View {
     }
 }
 
+/// Opens Compare with room for it: a large sheet on an iPad, the whole screen on an
+/// unfolded Duo, whose sheets stay narrow. Decided as it opens, so a fold never closes it.
+private struct ComparePresentation: ViewModifier {
+    @Binding var isPresented: Bool
+    let compare: () -> PlayerCompareView
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var sheet = false
+    @State private var cover = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isPresented) { _, open in
+                guard open else { return }
+                isPresented = false
+                let fillsScreen = UIDevice.current.userInterfaceIdiom != .pad && horizontalSizeClass == .regular
+                    && verticalSizeClass == .regular && !typeSize.isAccessibilitySize
+                if fillsScreen { cover = true } else { sheet = true }
+            }
+            .sheet(isPresented: $sheet, content: compare)
+            .fullScreenCover(isPresented: $cover, content: compare)
+    }
+}
+
+extension View {
+    func comparePresentation(isPresented: Binding<Bool>, compare: @escaping () -> PlayerCompareView) -> some View {
+        modifier(ComparePresentation(isPresented: isPresented, compare: compare))
+    }
+}
+
+/// An unfolded Duo hides the title bar as a page scrolls, which took Done with it
+/// and left a stat row showing above the held names.
+private struct KeepsTitleBar: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content.toolbarMinimizationBehavior(on ? .never : .automatic, for: .navigationBar)
+        } else {
+            content
+        }
+    }
+}
+
 /// Keeps a table's header row in view: once the enclosing vertical scroll view
 /// carries it past the top, it moves down by as much, up to `limit`.
 private struct PinnedTableHeader: ViewModifier {
@@ -1312,7 +1429,7 @@ private struct ComparePlayerSearchSheet: View {
                 // The same four states as the Search tab: it used to show "Type a name…" for a search
                 // that failed or matched nobody too (pre-release audit, 2026-12-01).
                 let trimmed = vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if vm.isLoading && vm.results.isEmpty {
+                if vm.isWaiting && vm.results.isEmpty {
                     ProgressView().controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if vm.errorMessage != nil, vm.results.isEmpty, trimmed.count >= 2 {

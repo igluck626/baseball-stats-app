@@ -59,7 +59,7 @@ struct SearchView: View {
         .task {
             await viewModel.loadLanding()
         }
-        .sheet(isPresented: $showingCompare) {
+        .comparePresentation(isPresented: $showingCompare) {
             PlayerCompareView(navigation: navigation, liveStore: liveStore)
         }
     }
