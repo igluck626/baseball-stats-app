@@ -93,6 +93,13 @@ final class AwardVotingBrowserViewModel: ObservableObject {
         return AwardVotingDestination(award: selectedAward, year: selectedYear, league: league)
     }
 
+    /// The ballot on screen, and who finished first on it.
+    var ballot: [PlayerSearchResult] {
+        if case .loaded(let response) = votingState { return response.entries.map(\.player) }
+        return []
+    }
+    var winner: PlayerSearchResult? { ballot.first }
+
     // MARK: Validity enforcement
 
     /// Default: first award (MVP), its newest year, the first league that year.
@@ -163,8 +170,50 @@ final class AwardVotingBrowserViewModel: ObservableObject {
 /// Codable so the path can be saved with the scene.
 struct AwardVotingBrowserDestination: Hashable, Codable {}
 
+/// Award Voting on a wide window: the ballot, under its own heading, for the
+/// left of the page. Its rows open beside it.
+struct AwardVotingListPane: View {
+    @ObservedObject var vm: AwardVotingBrowserViewModel
+    /// The player on the right, or nil for the ballot's winner.
+    let chosen: Int?
+    let onPick: (PlayerSearchResult) -> Void
+    let back: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Award Voting")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .leading) { SideBySideBackButton(action: back) }
+                .overlay(alignment: .trailing) {
+                    if case .loaded = vm.availabilityState {
+                        Menu { AwardVotingYearPicker(vm: vm) } label: { MenuPillLabel(text: String(vm.selectedYear)) }
+                            .accessibilityLabel("Year, \(String(vm.selectedYear))")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            AwardVotingContent(vm: vm, onPick: onPick, highlighted: chosen ?? vm.winner?.player_id)
+        }
+    }
+}
+
+/// The award's available years, newest first.
+private struct AwardVotingYearPicker: View {
+    @ObservedObject var vm: AwardVotingBrowserViewModel
+
+    var body: some View {
+        Picker("Year", selection: $vm.selectedYear) {
+            ForEach(vm.years, id: \.self) { year in
+                Text(String(year)).tag(year)
+            }
+        }
+    }
+}
+
 struct AwardVotingBrowserView: View {
-    @StateObject private var vm = AwardVotingBrowserViewModel()
+    @ObservedObject var vm: AwardVotingBrowserViewModel
 
     var body: some View {
         // ZStack + gradient + opaque nav-bar material, matching Leaderboards:
@@ -172,7 +221,7 @@ struct AwardVotingBrowserView: View {
         // cleanly under the nav bar instead of bleeding into the filter area.
         ZStack {
             backgroundGradient
-            content
+            AwardVotingContent(vm: vm)
         }
         .navigationTitle("Award Voting")
         .navigationBarTitleDisplayMode(.inline)
@@ -182,10 +231,32 @@ struct AwardVotingBrowserView: View {
                 // Year lives in the toolbar (like Leaderboards). Shown only once
                 // the available years are loaded.
                 if case .loaded = vm.availabilityState {
-                    yearMenu
+                    // `Picker(.menu).labelsHidden()`, identical to Leaderboards' year.
+                    AwardVotingYearPicker(vm: vm)
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                 }
             }
         }
+    }
+
+    private var backgroundGradient: some View {
+        LinearGradient(
+            colors: [Color(.systemGray6), Color(.systemBackground)],
+            startPoint: .top, endPoint: .bottom
+        )
+        .ignoresSafeArea()
+    }
+}
+
+/// The filters and the ballot, and their loading, in either layout.
+private struct AwardVotingContent: View {
+    @ObservedObject var vm: AwardVotingBrowserViewModel
+    var onPick: ((PlayerSearchResult) -> Void)? = nil
+    var highlighted: Int? = nil
+
+    var body: some View {
+        content
         // Availability loads once; selections persist across pushes.
         .task { if vm.awards.isEmpty { await vm.loadAvailability() } }
         // Re-fetch voting whenever the settled combo changes. `.task(id:)`
@@ -195,14 +266,6 @@ struct AwardVotingBrowserView: View {
         .task(id: vm.destination) { await vm.loadVoting() }
         .onChange(of: vm.selectedAward) { _, _ in vm.awardChanged() }
         .onChange(of: vm.selectedYear) { _, _ in vm.yearChanged() }
-    }
-
-    private var backgroundGradient: some View {
-        LinearGradient(
-            colors: [Color(.systemGray6), Color(.systemBackground)],
-            startPoint: .top, endPoint: .bottom
-        )
-        .ignoresSafeArea()
     }
 
     @ViewBuilder
@@ -248,19 +311,6 @@ struct AwardVotingBrowserView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
-    }
-
-    /// Year picker in the nav-bar toolbar — `Picker(.menu).labelsHidden()`,
-    /// identical to Leaderboards' toolbar year. Options are the selected
-    /// award's available years (newest first), unchanged.
-    private var yearMenu: some View {
-        Picker("Year", selection: $vm.selectedYear) {
-            ForEach(vm.years, id: \.self) { year in
-                Text(String(year)).tag(year)
-            }
-        }
-        .pickerStyle(.menu)
-        .labelsHidden()
     }
 
     @ViewBuilder
@@ -312,7 +362,7 @@ struct AwardVotingBrowserView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let response):
             // Shared rendering — identical to the fixed-combo AwardVotingView.
-            AwardVotingResultsList(entries: response.entries)
+            AwardVotingResultsList(entries: response.entries, onPick: onPick, highlighted: highlighted)
         }
     }
 

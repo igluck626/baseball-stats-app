@@ -124,6 +124,18 @@ struct PostseasonBracketDestination: Hashable, Codable {
 struct PostseasonBracketView: View {
     @StateObject private var vm: PostseasonBracketViewModel
 
+    /// The page's measured width: one page or two (`SideBySide`).
+    @State private var width: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// The champions stay on the left and the chosen year's bracket is beside them.
+    private var twoPanes: Bool {
+        SideBySide.twoPanes(width: width, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                            accessibilityText: typeSize.isAccessibilitySize)
+    }
+
     init(openingYear: Int? = nil) {
         _vm = StateObject(wrappedValue: PostseasonBracketViewModel(openingYear: openingYear))
     }
@@ -131,16 +143,18 @@ struct PostseasonBracketView: View {
     var body: some View {
         ZStack {
             backgroundGradient
-            content
+            if width > 0 { content }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .navigationTitle("Playoff History")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 // Year picker is only meaningful for a single-year bracket — it's
-                // hidden in List mode, which spans every year.
-                if vm.mode == .bracket, case .loaded = vm.availabilityState {
+                // hidden in List mode, which spans every year. Beside the list it
+                // reaches a year far down it, and 1892, which had no World Series.
+                if twoPanes || vm.mode == .bracket, case .loaded = vm.availabilityState {
                     yearMenu
                 }
             }
@@ -148,8 +162,8 @@ struct PostseasonBracketView: View {
         .task { if vm.years.isEmpty { await vm.loadAvailable() } }
         .task(id: vm.selectedYear) { await vm.loadBracket() }
         // Load the champions list lazily the first time List mode is shown.
-        .task(id: vm.mode) {
-            if vm.mode == .list, case .loading = vm.championsState {
+        .task(id: twoPanes || vm.mode == .list) {
+            if twoPanes || vm.mode == .list, case .loading = vm.championsState {
                 await vm.loadChampions()
             }
         }
@@ -188,6 +202,17 @@ struct PostseasonBracketView: View {
 
     @ViewBuilder
     private var content: some View {
+        if twoPanes {
+            HStack(spacing: 0) {
+                championsArea.frame(width: SideBySide.listWidth(window: width))
+                bracketModeContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            onePage
+        }
+    }
+
+    private var onePage: some View {
         VStack(spacing: 0) {
             modePicker
                 .padding(.horizontal, 16)
@@ -249,7 +274,7 @@ struct PostseasonBracketView: View {
                     Text("No World Series results are available.")
                 }
             } else {
-                ChampionsListView(champions: champions) { year in
+                ChampionsListView(champions: champions, highlighted: twoPanes ? vm.selectedYear : nil) { year in
                     vm.showBracket(for: year)
                 }
             }
@@ -275,7 +300,7 @@ struct PostseasonBracketView: View {
         case .loaded(.bracket(let bracket)):
             // Modern (DS→LCS→WS) and LCS-era (LCS→WS) both render here; the
             // layout omits the columns a year doesn't have.
-            ModernBracketView(bracket: bracket)
+            ModernBracketView(bracket: bracket, fitsWidth: twoPanes)
         case .loaded(.classic(let year, let series)):
             ClassicWorldSeriesView(year: year, series: series)
         case .loaded(.list(let year, let series)):
@@ -295,13 +320,15 @@ struct PostseasonBracketView: View {
 /// winner is found — never fabricated.
 private struct ModernBracketView: View {
     let bracket: ModernBracket
+    /// Beside the champions: shrunk a little where that fits it all on.
+    var fitsWidth = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if typeSize.isAccessibilitySize {
             largeText
         } else {
-            BracketTreeCanvas(layout: Self.layout(bracket)) { item in
+            BracketTreeCanvas(layout: Self.layout(bracket), fitsWidth: fitsWidth) { item in
                 SeriesBox(series: item.cell, isFinal: item.isFinal)
             }
         }
@@ -497,24 +524,31 @@ private struct PostseasonListRow: View {
 /// that year's bracket via `onSelect`.
 private struct ChampionsListView: View {
     let champions: [WorldSeriesChampion]
+    /// The year whose bracket is beside the list, or nil on one page.
+    let highlighted: Int?
     let onSelect: (Int) -> Void
 
     var body: some View {
         List(champions) { champ in
             Button { onSelect(champ.year) } label: {
-                ChampionRow(champion: champ)
+                ChampionRow(champion: champ, showsChevron: highlighted == nil)
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(champ.year == highlighted ? .isSelected : [])
+            .listRowBackground(highlighted == nil ? nil : SideBySideRowBackground(highlighted: champ.year == highlighted))
             .listRowSeparatorTint(Color(.systemGray4))
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .contentMargins(.top, highlighted == nil ? nil : 4, for: .scrollContent)
+        .readableListWidth(narrowMargin: highlighted == nil ? nil : 16)
     }
 }
 
 /// "2024 · [chip] LAD def. [chip] NYY · 4–1" — champion bold, runner-up muted.
 private struct ChampionRow: View {
     let champion: WorldSeriesChampion
+    var showsChevron = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -553,9 +587,11 @@ private struct ChampionRow: View {
             Text("\(champion.winnerGames)–\(champion.loserGames)")
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())

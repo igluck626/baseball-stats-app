@@ -13,6 +13,8 @@ struct PlayerSearchResultRow: View {
     let player: PlayerSearchResult
     /// Someone else in this list has the same name, so the years go beside it.
     var sharesName = false
+    /// Off where the page opens beside the list.
+    var showsChevron = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -26,7 +28,7 @@ struct PlayerSearchResultRow: View {
                 HStack(spacing: 6) {
                     nameText
                         .font(.title3.weight(.semibold))
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : showsChevron ? 1 : 2)
                         .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
                         .multilineTextAlignment(.leading)
 
@@ -56,10 +58,12 @@ struct PlayerSearchResultRow: View {
 
             Spacer(minLength: 8)
 
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 6)
         // The whole row is the tap target: a plain-style button otherwise

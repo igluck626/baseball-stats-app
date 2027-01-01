@@ -38,7 +38,7 @@ final class SceneState: ObservableObject {
     /// and Standings pickers). NOT forwarded, like Scores: a change redraws its
     /// own tab, not the window.
     let home = StackSceneState()
-    let search = StackSceneState()
+    let search = SearchSceneState()
     let leaders = LeadersSceneState()
     let standings = StandingsSceneState()
     /// Each opened profile's choices, by player (see `ProfileUIStore`). Not
@@ -67,11 +67,40 @@ protocol ScenePathOwner: ObservableObject {
     var restoredFromScene: Bool { get set }
 }
 
-/// The Home and Search stacks: a path and nothing else.
+/// The Home stack: a path and nothing else.
 @MainActor
 final class StackSceneState: ScenePathOwner {
     @Published var path = NavigationPath()
     var restoredFromScene = false
+}
+
+/// The Search stack, and what its list and page side by side need to know.
+@MainActor
+final class SearchSceneState: ScenePathOwner {
+    /// The screen at the bottom of the path, when it has a list of its own. The
+    /// path itself can't be read back; the card or the page reports it.
+    enum Section { case awards, playoffs }
+
+    @Published var path = NavigationPath()
+    var restoredFromScene = false
+    /// The tab's measured width: one page or two (`SideBySide`).
+    @Published var width: CGFloat = 0
+    @Published var section: Section?
+    /// The page opened from the list, whose row is highlighted.
+    @Published var chosen: StackPage?
+    /// Award Voting's choices, which its list and its page share.
+    private(set) lazy var awards = AwardVotingBrowserViewModel()
+
+    /// Where on the path a page opened from the list is: over Award Voting's own
+    /// page, or first.
+    var listDepth: Int { section == .awards ? 2 : 1 }
+
+    /// Forgets what the path no longer holds, so the list never highlights a page
+    /// that was closed.
+    func forgetClosedPages() {
+        if path.count < listDepth { chosen = nil }
+        if path.isEmpty { section = nil }
+    }
 }
 
 /// The Leaders stack, and the Leaders filters — which live in its view model,
@@ -82,7 +111,7 @@ final class LeadersSceneState: ScenePathOwner {
     @Published var path = NavigationPath()
     var restoredFromScene = false
     private(set) lazy var model = LeaderboardsViewModel()
-    /// The tab's measured width: one page or two (`LeadersLayout`). Kept here so a
+    /// The tab's measured width: one page or two (`SideBySide`). Kept here so a
     /// rebuilt view opens in the right one.
     @Published var width: CGFloat = 0
     /// The player at the bottom of the path, which the wide layout's list

@@ -19,6 +19,8 @@ struct RosterSheet: View {
     let isLoading: Bool
     let failed: Bool
     let retry: () async -> Void
+    /// Over the whole screen, where glass showed the page behind as smudges.
+    var fillsScreen = false
 
     /// Passed explicitly (not `@EnvironmentObject`) because environment objects
     /// don't reliably cross the `.sheet` boundary — the same reason
@@ -30,6 +32,12 @@ struct RosterSheet: View {
     /// about them — it only makes a programmatic push possible, which is what
     /// a box score needs.
     @State private var path = NavigationPath()
+    /// The sheet's measured width: one page or two (`SideBySide`).
+    @State private var width: CGFloat = 0
+    /// The player opened from the table, whose row is highlighted beside him.
+    @State private var chosen: Int?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -94,52 +102,129 @@ struct RosterSheet: View {
 
     private var statColumns: [String] {
         switch mode {
-        case .hitters:  return ["WAR", "AVG", "HR",  "RBI", "OPS"]
-        case .pitchers: return ["WAR", "ERA", "W",   "SO",  "WHIP"]
+        // Three beside a player, whose own page has the rest: five leave no room for names.
+        case .hitters:  return twoPanes ? ["WAR", "AVG", "OPS"] : ["WAR", "AVG", "HR",  "RBI", "OPS"]
+        case .pitchers: return twoPanes ? ["WAR", "ERA", "WHIP"] : ["WAR", "ERA", "W",   "SO",  "WHIP"]
         }
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                Picker("Mode", selection: $mode) {
-                    Text("Hitters").tag(RosterMode.hitters)
-                    Text("Pitchers").tag(RosterMode.pitchers)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-
-                Divider().padding(.top, 4)
-
-                tableContent
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 6) {
-                        TeamLogoView(team: entry.teamInfo, size: 22)
-                        Text(seasonLabel)
-                            .font(.headline.weight(.semibold))
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            // Profiles push onto the sheet's own nav stack — back
-            // returns to the table instead of dismissing the sheet.
-            .stackDestinations(BoxScoreContext(
-                path: $path,
-                owningTab: .home,
-                navigation: navigation,
-                liveStore: liveStore,
-            ))
+        ZStack {
+            // Nothing until measured, so a wide sheet never flashes the one page.
+            if width == 0 { Color.clear } else { panes }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: path.isEmpty) { _, empty in
+            if empty { chosen = nil }
+        }
+        .presentationSizing(SideBySideSheetSizing(wide: !typeSize.isAccessibilitySize))
         // Glass sheet — matches InjuryReportSheet and the app-wide
         // sheet treatment.
-        .presentationBackground(.ultraThinMaterial)
+        .presentationBackground(fillsScreen ? AnyShapeStyle(Color(.systemGroupedBackground)) : AnyShapeStyle(.ultraThinMaterial))
+    }
+
+    // MARK: - One page or two
+
+    private var twoPanes: Bool {
+        SideBySide.twoPanes(width: width, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                            accessibilityText: typeSize.isAccessibilitySize)
+    }
+
+    /// One stack for both layouts, as on Leaders, with the table added beside it.
+    private var panes: some View {
+        HStack(spacing: 0) {
+            if twoPanes {
+                VStack(spacing: 0) {
+                    title
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay(alignment: .leading) { Button("Done") { dismiss() } }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                    table
+                }
+                .frame(width: width >= 1000 ? 400 : 360)
+                Divider().ignoresSafeArea()
+            }
+            NavigationStack(path: $path) {
+                Group {
+                    if !twoPanes {
+                        table
+                            .toolbar {
+                                ToolbarItem(placement: .principal) { title }
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("Done") { dismiss() }
+                                }
+                            }
+                    } else if let first = firstPlayer {
+                        // Nobody chosen yet: whoever is at the top of the table.
+                        PlayerProfileView(player: first, boxScoreContext: stackContext)
+                            .id(first.player_id)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                // Profiles push onto the sheet's own nav stack — back
+                // returns to the table instead of dismissing the sheet.
+                .stackDestinations(stackContext)
+            }
+        }
+    }
+
+    private var stackContext: BoxScoreContext {
+        BoxScoreContext(
+            path: $path,
+            owningTab: .home,
+            navigation: navigation,
+            liveStore: liveStore,
+            depthFromList: twoPanes && chosen != nil ? 1 : nil,
+            pageShown: { page, depth in
+                if depth == 1, case .player(let id) = page { chosen = id }
+            }
+        )
+    }
+
+    private var title: some View {
+        HStack(spacing: 6) {
+            TeamLogoView(team: entry.teamInfo, size: 22)
+            Text(seasonLabel)
+                .font(.headline.weight(.semibold))
+        }
+    }
+
+    private var table: some View {
+        VStack(spacing: 0) {
+            Picker("Mode", selection: $mode) {
+                Text("Hitters").tag(RosterMode.hitters)
+                Text("Pitchers").tag(RosterMode.pitchers)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            Divider().padding(.top, 4)
+
+            tableContent
+        }
+    }
+
+    /// The first player in the table who has a page.
+    private var firstPlayer: PlayerSearchResult? {
+        sections.lazy.flatMap { sortPlayers(playersIn($0), in: $0) }.compactMap(\.resolved).first
+    }
+
+    /// Two pages: shows a player beside the table, in place of whoever was there.
+    private func show(_ player: PlayerSearchResult) {
+        var next = NavigationPath()
+        next.append(player)
+        var swap = Transaction()
+        swap.disablesAnimations = true
+        withTransaction(swap) {
+            path = next
+            chosen = player.player_id
+        }
     }
 
     @ViewBuilder
@@ -263,11 +348,23 @@ struct RosterSheet: View {
     @ViewBuilder
     private func rowButton(player: RosterPlayer) -> some View {
         if let resolved = player.resolved {
-            NavigationLink(value: resolved) {
-                row(player)
+            if twoPanes {
+                let highlighted = resolved.player_id == SideBySide.highlighted(
+                    chosen: chosen, pathIsEmpty: path.isEmpty, first: firstPlayer?.player_id)
+                Button { show(resolved) } label: {
+                    row(player)
+                        .background(highlighted ? Color.accentColor.opacity(0.16) : .clear)
+                }
+                .buttonStyle(.plain)
+                .spokenLabel(spokenName(player), spokenStats(player))
+                .accessibilityAddTraits(highlighted ? .isSelected : [])
+            } else {
+                NavigationLink(value: resolved) {
+                    row(player)
+                }
+                .buttonStyle(.plain)
+                .spokenLabel(spokenName(player), spokenStats(player))
             }
-            .buttonStyle(.plain)
-            .spokenLabel(spokenName(player), spokenStats(player))
         } else {
             row(player).spokenRow(spokenName(player), spokenStats(player))
         }
@@ -457,23 +554,19 @@ struct RosterSheet: View {
     /// — "3.2", "0.4", "-0.1".
     private func statValues(for player: RosterPlayer) -> [String] {
         let s = player.currentStats
-        switch mode {
-        case .hitters:
-            return [
-                formatLeaderValue(s?.war, stat: "WAR"),
-                formatLeaderValue(s?.avg, stat: "AVG"),
-                formatStatInt(s?.hr),
-                formatStatInt(s?.rbi),
-                formatLeaderValue(s?.ops, stat: "OPS"),
-            ]
-        case .pitchers:
-            return [
-                formatLeaderValue(s?.war, stat: "WAR"),
-                formatLeaderValue(s?.era, stat: "ERA"),
-                formatStatInt(s?.w),
-                formatStatInt(s?.so),
-                formatLeaderValue(s?.whip, stat: "WHIP"),
-            ]
+        return statColumns.map { stat in
+            switch stat {
+            case "WAR":  formatLeaderValue(s?.war, stat: stat)
+            case "AVG":  formatLeaderValue(s?.avg, stat: stat)
+            case "HR":   formatStatInt(s?.hr)
+            case "RBI":  formatStatInt(s?.rbi)
+            case "OPS":  formatLeaderValue(s?.ops, stat: stat)
+            case "ERA":  formatLeaderValue(s?.era, stat: stat)
+            case "W":    formatStatInt(s?.w)
+            case "SO":   formatStatInt(s?.so)
+            case "WHIP": formatLeaderValue(s?.whip, stat: stat)
+            default:     "—"
+            }
         }
     }
 

@@ -12,7 +12,8 @@ import UIKit
 
 struct SearchView: View {
     /// This window's Search stack (see `SceneState`), so a resize keeps what's pushed.
-    @ObservedObject var stack: StackSceneState
+    @ObservedObject private var stack: SearchSceneState
+    @ObservedObject private var awards: AwardVotingBrowserViewModel
     @StateObject private var viewModel = SearchViewModel()
     /// Drives the (empty) Player Comparison sheet opened from the browse
     /// landing's "Compare Players" card.
@@ -28,40 +29,251 @@ struct SearchView: View {
     /// player_id being resolved from a heat-card tap (drives the card's
     /// inline spinner and guards against double-taps).
     @State private var resolvingHeatId: Int?
+    @FocusState private var fieldFocused: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    init(stack: SearchSceneState) {
+        self.stack = stack
+        self.awards = stack.awards
+    }
 
     var body: some View {
-        NavigationStack(path: $stack.path) {
-            ZStack {
-                backgroundGradient
-                content
-            }
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.inline)
-            .stackDestinations(BoxScoreContext(
-                path: $stack.path,
-                owningTab: .search,
-                navigation: navigation,
-                liveStore: liveStore,
-            ))
-            .navigationDestination(for: AwardVotingBrowserDestination.self) { _ in
-                AwardVotingBrowserView()
-            }
-            .searchable(
-                text: $viewModel.searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search players and teams"
-            )
-            .textInputAutocapitalization(.words)
-            .autocorrectionDisabled()
-            .task {
-                await viewModel.loadLanding()
-            }
-            .sheet(isPresented: $showingCompare) {
-                PlayerCompareView(navigation: navigation, liveStore: liveStore)
+        // A ZStack, not a Group: the modifiers below must outlive the switch
+        // between one page and two (see `LeaderboardsView`).
+        ZStack {
+            // Nothing until measured, so a wide window never flashes the one page.
+            if stack.width == 0 { backgroundGradient } else { panes }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stack.width = $0 }
+        .onChange(of: stack.path.count) { _, _ in stack.forgetClosedPages() }
+        // Another ballot opens on its own winner, not on a player from the last one.
+        .onChange(of: awards.destination) { old, _ in
+            if old != nil, twoPanes, stack.section == .awards, stack.path.count > 1 {
+                stack.path.removeLast(stack.path.count - 1)
             }
         }
         // The window keeps this path across a resize or a fold (see SceneState).
         .scenePathPersistence(stack, key: "search")
+        .task {
+            await viewModel.loadLanding()
+        }
+        .sheet(isPresented: $showingCompare) {
+            PlayerCompareView(navigation: navigation, liveStore: liveStore)
+        }
+    }
+
+    // MARK: - One page or two
+
+    private var twoPanes: Bool {
+        SideBySide.twoPanes(width: stack.width,
+                            regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                            accessibilityText: dynamicTypeSize.isAccessibilitySize)
+    }
+
+    /// Playoff History fills the window with a list and a bracket of its own.
+    private var listIsBeside: Bool { twoPanes && stack.section != .playoffs }
+    private var tabsCoverTop: Bool { listIsBeside && SideBySide.tabsFloat }
+
+    /// `stack.listDepth` while the open page is one the list on the left still has. A
+    /// player opened from a shelf, or whose search was cleared, keeps his Back.
+    private var depthFromList: Int? {
+        guard listIsBeside, let chosen = stack.chosen else { return nil }
+        let listed = switch (chosen, stack.section) {
+        case (.player(let id), .awards): awards.ballot.contains { $0.player_id == id }
+        case (.player(let id), nil):     viewModel.results.contains { $0.player_id == id }
+        case (.team(let id), nil):       MLBTeamCatalog.matching(query).contains { $0.bdlTeamId == id }
+        default:                         false
+        }
+        return listed ? stack.listDepth : nil
+    }
+
+    private var stackContext: BoxScoreContext {
+        BoxScoreContext(
+            path: $stack.path,
+            owningTab: .search,
+            navigation: navigation,
+            liveStore: liveStore,
+            depthFromList: depthFromList,
+            drawsOwnBack: tabsCoverTop,
+            pageShown: { page, depth in
+                if page == .playoffs { stack.section = .playoffs }
+                else if depth == stack.listDepth { stack.chosen = page }
+            }
+        )
+    }
+
+    /// The right side has a page under the one showing. Award Voting's winner is
+    /// under nothing: its list has the way back to Search.
+    private var showsBack: Bool {
+        SideBySide.showsBack(depth: stack.path.count, depthFromList: depthFromList,
+                             listPages: stack.section == .awards ? 1 : 0)
+    }
+
+    /// One stack for both layouts, as on Leaders, with the list added beside it.
+    private var panes: some View {
+        HStack(spacing: 0) {
+            if listIsBeside {
+                listPane
+                    .frame(width: SideBySide.listWidth(window: stack.width))
+            }
+            NavigationStack(path: $stack.path) {
+                Group {
+                    if twoPanes { shelvesPage } else { landingPage }
+                }
+                .stackDestinations(stackContext)
+                .warMethodDestination(stackContext)
+                .navigationDestination(for: AwardVotingBrowserDestination.self) { _ in
+                    awardVotingPage
+                }
+            }
+            .environment(\.warMethodOnPath, twoPanes)
+            .overlay(alignment: .topLeading) {
+                if tabsCoverTop, showsBack {
+                    SideBySideBackButton { if !stack.path.isEmpty { stack.path.removeLast() } }
+                        .padding(.leading, 12)
+                        .padding(.top, 4)
+                }
+            }
+        }
+        // Below the floating tabs, which would cover the list's heading.
+        .safeAreaPadding(.top, tabsCoverTop ? SideBySide.floatingTabsHeight : 0)
+    }
+
+    private var landingPage: some View {
+        ZStack {
+            backgroundGradient
+            content
+        }
+        .navigationTitle("Search")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(
+            text: $viewModel.searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Search players and teams"
+        )
+        .textInputAutocapitalization(.words)
+        .autocorrectionDisabled()
+    }
+
+    /// Nothing open yet beside the list: the players worth a look.
+    private var shelvesPage: some View {
+        ZStack {
+            backgroundGradient
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) { shelves }
+                    .padding(.vertical, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Award Voting: the ballot itself on one page; its winner when the ballot is
+    /// on the left.
+    private var awardVotingPage: some View {
+        Group {
+            if !twoPanes {
+                AwardVotingBrowserView(vm: awards)
+            } else if let winner = awards.winner {
+                PlayerProfileView(player: winner, boxScoreContext: stackContext)
+                    .id(winner.player_id)
+            } else {
+                backgroundGradient
+            }
+        }
+        .navigationBarBackButtonHidden(twoPanes)
+        .onAppear { stack.section = .awards }
+    }
+
+    /// The left of a wide window: Award Voting's ballot while that is open, or
+    /// else the search field over its results or the cards.
+    private var listPane: some View {
+        ZStack {
+            backgroundGradient
+            if stack.section == .awards {
+                AwardVotingListPane(vm: awards, chosen: openPlayer) { player in
+                    show(.player(player.player_id), player)
+                } back: {
+                    stack.path = NavigationPath()
+                }
+            } else {
+                VStack(spacing: 0) {
+                    Text("Search")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.top, 8)
+                    searchField
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .padding(.bottom, 8)
+                    content
+                }
+            }
+        }
+    }
+
+    /// The system's field belongs to a navigation bar, which the list hasn't got.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search players and teams", text: $viewModel.searchText)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($fieldFocused)
+                .accessibilityAddTraits(.isSearchField)
+            if !viewModel.searchText.isEmpty {
+                Button { viewModel.searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear text")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Capsule().fill(Color(.tertiarySystemFill)))
+        .contentShape(Capsule())
+        .onTapGesture { fieldFocused = true }
+    }
+
+    private var openPlayer: Int? {
+        if case .player(let id) = stack.chosen { id } else { nil }
+    }
+
+    /// Two pages: shows what was tapped beside the list, in place of whatever was there.
+    private func show(_ page: StackPage, _ value: some Hashable & Codable) {
+        fieldFocused = false
+        var path = NavigationPath()
+        if stack.section == .awards { path.append(AwardVotingBrowserDestination()) }
+        path.append(value)
+        withoutAnimation {
+            stack.path = path
+            stack.chosen = page
+        }
+    }
+
+    /// Opens a Baseball History page. On a wide window the list changes with it,
+    /// so the page doesn't slide.
+    private func open(_ section: SearchSceneState.Section, _ value: some Hashable & Codable) {
+        fieldFocused = false
+        let change = {
+            if twoPanes { stack.path = NavigationPath(); stack.chosen = nil }
+            stack.section = section
+            stack.path.append(value)
+        }
+        if twoPanes { withoutAnimation(change) } else { change() }
+    }
+
+    private func withoutAnimation(_ change: () -> Void) {
+        var swap = Transaction()
+        swap.disablesAnimations = true
+        withTransaction(swap, change)
     }
 
     // MARK: - Chrome
@@ -83,9 +295,11 @@ struct SearchView: View {
 
     // MARK: - Content states
 
+    private var query: String { viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     @ViewBuilder
     private var content: some View {
-        let trimmed = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query
         let teams = MLBTeamCatalog.matching(trimmed)
         if !teams.isEmpty {
             resultsList(teams: teams)
@@ -97,7 +311,7 @@ struct SearchView: View {
             // Idle landing — no query (or below the 2-char floor that
             // would trigger a fetch). Show the curated browse shelf
             // instead of a blank "type something" placeholder.
-            browseLanding
+            if twoPanes { menu } else { browseLanding }
         } else if viewModel.results.isEmpty {
             // Query is at-or-above the fetch floor but matched nothing.
             ContentUnavailableView.search(text: trimmed)
@@ -132,14 +346,19 @@ struct SearchView: View {
             if !teams.isEmpty {
                 Section("Teams") {
                     ForEach(teams) { team in
-                        resultLink(TeamDestination(bdlTeamId: team.bdlTeamId)) { TeamResultRow(team: team) }
+                        resultLink(TeamDestination(bdlTeamId: team.bdlTeamId), page: .team(team.bdlTeamId)) {
+                            TeamResultRow(team: team, showsChevron: !twoPanes)
+                        }
                     }
                 }
             }
             if !viewModel.results.isEmpty {
                 Section {
                     ForEach(viewModel.results) { player in
-                        resultLink(player) { PlayerSearchResultRow(player: player, sharesName: player.sharesName(in: shared)) }
+                        resultLink(player, page: .player(player.player_id)) {
+                            PlayerSearchResultRow(player: player, sharesName: player.sharesName(in: shared),
+                                                  showsChevron: !twoPanes)
+                        }
                     }
                 } header: {
                     if !teams.isEmpty { Text("Players") }
@@ -158,21 +377,34 @@ struct SearchView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .readableListWidth()
+        .contentMargins(.top, twoPanes && teams.isEmpty ? 4 : nil, for: .scrollContent)
+        .readableListWidth(narrowMargin: twoPanes ? 16 : nil)
     }
 
     /// Hidden NavigationLink behind the row so we keep the row's custom
     /// chevron/look without the system disclosure indicator a visible
     /// NavigationLink would add inside a List.
-    private func resultLink(_ value: some Hashable & Codable, @ViewBuilder row: () -> some View) -> some View {
-        ZStack {
-            NavigationLink(value: value) { EmptyView() }
-                .opacity(0)
-                .accessibilityHidden(true)
-            row()
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
+    /// With a page beside the list, the row puts it there instead.
+    private func resultLink(_ value: some Hashable & Codable, page: StackPage,
+                            @ViewBuilder row: () -> some View) -> some View {
+        let highlighted = twoPanes && !stack.path.isEmpty && stack.chosen == page
+        return Group {
+            if twoPanes {
+                Button { show(page, value) } label: { row() }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(highlighted ? .isSelected : [])
+            } else {
+                ZStack {
+                    NavigationLink(value: value) { EmptyView() }
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                    row()
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                }
+            }
         }
+        .listRowBackground(twoPanes ? SideBySideRowBackground(highlighted: highlighted) : nil)
         .listRowSeparatorTint(Color(.systemGray4))
     }
 
@@ -187,27 +419,7 @@ struct SearchView: View {
                     compareEntryCard
                 }
 
-                if viewModel.hasHeat {
-                    heatSection(
-                        title: "Heating Up", icon: "flame.fill", iconColor: .orange,
-                        hitters: viewModel.heat.hot_hitters,
-                        starters: viewModel.heat.hot_starters,
-                        relievers: viewModel.heat.hot_relievers,
-                    )
-                    heatSection(
-                        title: "Cooling Down", icon: "snowflake", iconColor: .cyan,
-                        hitters: viewModel.heat.cold_hitters,
-                        starters: viewModel.heat.cold_starters,
-                        relievers: viewModel.heat.cold_relievers,
-                    )
-                } else if !viewModel.landingDecided {
-                    // The shelf's own shape, so nothing moves when it fills.
-                    browseShelf(title: "Active Stars", players: [], hidesTitle: true)
-                } else {
-                    // Fallback when no heat is computed yet — keep the
-                    // landing from going blank with the curated shelf.
-                    browseShelf(title: "Active Stars", players: viewModel.activeStars)
-                }
+                shelves
 
                 // Once the shelves above are known, so it doesn't jump down past them.
                 if viewModel.landingDecided { baseballHistorySection }
@@ -220,6 +432,47 @@ struct SearchView: View {
             .clipped()
         }
         .scrollIndicators(.hidden)
+    }
+
+    /// The landing's cards alone, for the left of a wide window.
+    private var menu: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(spacing: 12) {
+                    askEntryCard
+                    compareEntryCard
+                }
+                baseballHistorySection
+            }
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    /// Who's hot and cold, or Active Stars when nobody is rated.
+    @ViewBuilder
+    private var shelves: some View {
+        if viewModel.hasHeat {
+            heatSection(
+                title: "Heating Up", icon: "flame.fill", iconColor: .orange,
+                hitters: viewModel.heat.hot_hitters,
+                starters: viewModel.heat.hot_starters,
+                relievers: viewModel.heat.hot_relievers,
+            )
+            heatSection(
+                title: "Cooling Down", icon: "snowflake", iconColor: .cyan,
+                hitters: viewModel.heat.cold_hitters,
+                starters: viewModel.heat.cold_starters,
+                relievers: viewModel.heat.cold_relievers,
+            )
+        } else if !viewModel.landingDecided {
+            // The shelf's own shape, so nothing moves when it fills.
+            browseShelf(title: "Active Stars", players: [], hidesTitle: true)
+        } else {
+            // Fallback when no heat is computed yet — keep the
+            // landing from going blank with the curated shelf.
+            browseShelf(title: "Active Stars", players: viewModel.activeStars)
+        }
     }
 
     // MARK: - Baseball History
@@ -243,7 +496,7 @@ struct SearchView: View {
     private var awardVotingEntryCard: some View {
         entryCard(icon: "trophy.fill", title: "Award Voting",
                   caption: "MVP, Cy Young, Rookie of the Year by season") {
-            stack.path.append(AwardVotingBrowserDestination())
+            open(.awards, AwardVotingBrowserDestination())
         }
     }
 
@@ -251,7 +504,7 @@ struct SearchView: View {
     private var playoffHistoryEntryCard: some View {
         entryCard(icon: "trophy.circle.fill", title: "Playoff History",
                   caption: "Postseason brackets by year") {
-            stack.path.append(PostseasonBracketDestination())
+            open(.playoffs, PostseasonBracketDestination())
         }
     }
 
@@ -384,7 +637,19 @@ struct SearchView: View {
                 .opacity(hidesTitle ? 0 : 1)
                 .accessibilityHidden(hidesTitle)
 
-            if players.isEmpty {
+            if twoPanes {
+                // A page of its own here, so every card shows at once.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 12, alignment: .leading)], spacing: 12) {
+                    if players.isEmpty {
+                        ForEach(0..<10, id: \.self) { _ in BrowseCard.placeholder }
+                    }
+                    ForEach(players) { player in
+                        NavigationLink(value: player) { BrowseCard(player: player) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else if players.isEmpty {
                 // The fetch hasn't landed yet (or every id failed).
                 // Render a row of skeleton cards so the layout doesn't
                 // pop on first paint.
@@ -421,6 +686,7 @@ struct SearchView: View {
 /// A club in the results: its colour, name and abbreviation.
 private struct TeamResultRow: View {
     let team: MLBTeamCatalog.Entry
+    var showsChevron = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -433,10 +699,12 @@ private struct TeamResultRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -644,5 +912,5 @@ private extension String {
 }
 
 #Preview {
-    SearchView(stack: StackSceneState())
+    SearchView(stack: SearchSceneState())
 }

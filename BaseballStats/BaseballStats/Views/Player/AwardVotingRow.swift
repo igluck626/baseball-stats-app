@@ -28,21 +28,40 @@ import SwiftUI
 /// through — identical chrome to the original `AwardVotingView` list.
 struct AwardVotingResultsList: View {
     let entries: [AwardVotingEntry]
+    /// Set where a page sits beside the list: shows the tapped player there.
+    var onPick: ((PlayerSearchResult) -> Void)? = nil
+    /// The player on that page.
+    var highlighted: Int? = nil
 
     var body: some View {
         List {
             ForEach(entries) { entry in
-                ZStack {
-                    NavigationLink(value: entry.player) { EmptyView() }
-                        .opacity(0)
-                    AwardVotingRow(entry: entry)
+                Group {
+                    if let onPick {
+                        Button { onPick(entry.player) } label: {
+                            AwardVotingRow(entry: entry, showsChevron: false).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isHighlighted(entry) ? .isSelected : [])
+                    } else {
+                        ZStack {
+                            NavigationLink(value: entry.player) { EmptyView() }
+                                .opacity(0)
+                            AwardVotingRow(entry: entry)
+                        }
+                    }
                 }
+                .listRowBackground(onPick == nil ? nil : SideBySideRowBackground(highlighted: isHighlighted(entry)))
                 .listRowSeparatorTint(Color(.systemGray4))
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .contentMargins(.top, onPick == nil ? nil : 4, for: .scrollContent)
+        .readableListWidth(narrowMargin: onPick == nil ? nil : 16)
     }
+
+    private func isHighlighted(_ entry: AwardVotingEntry) -> Bool { entry.player.player_id == highlighted }
 }
 
 /// Single voting row — rank badge + player name (with adaptive stat-line
@@ -50,10 +69,45 @@ struct AwardVotingResultsList: View {
 /// parallels the LeaderboardRow so the two list surfaces feel related.
 struct AwardVotingRow: View {
     let entry: AwardVotingEntry
+    var showsChevron = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if typeSize.isAccessibilitySize { largeText } else { regular }
+        if typeSize.isAccessibilitySize { largeText } else if showsChevron { regular } else { narrow }
+    }
+
+    /// Beside a player the list is narrower: the stat line gets the full width
+    /// under the name and points, where it was cut short next to them.
+    private var narrow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            rankBadge
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(entry.player.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 8)
+                    Text(pointsWonText)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let votesFirst = entry.votes_first, votesFirst > 0 {
+                    Text("\(votesFirst) 1st-place")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 6)
     }
 
     /// Side by side, the name shortened to "Yord…" at the accessibility text
@@ -97,14 +151,14 @@ struct AwardVotingRow: View {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        // Allow up to two lines for long stat
+                        // Allow up to three lines for long stat
                         // strings — pitchers' "2.41 ERA · 16-7 ·
                         // 233 SO · 6.8 WAR" runs past iPhone width
                         // on tight points-column rows, and two-way
                         // players insert a "\n" break themselves
                         // to put batting on line 1 / pitching on
                         // line 2.
-                        .lineLimit(2)
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

@@ -134,7 +134,7 @@ struct LeaderboardsView: View {
     // MARK: - One page or two
 
     private var twoPanes: Bool {
-        LeadersLayout.twoPanes(width: leaders.width,
+        SideBySide.twoPanes(width: leaders.width,
                                regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
                                accessibilityText: dynamicTypeSize.isAccessibilitySize)
     }
@@ -147,15 +147,13 @@ struct LeaderboardsView: View {
             owningTab: .leaders,
             navigation: navigation,
             liveStore: liveStore,
-            listIsBeside: twoPanes,
-            drawsOwnBack: twoPanes && tabsFloat,
-            firstPlayerShown: { leaders.chosenPlayerId = $0.player_id }
+            depthFromList: twoPanes && leaders.chosenPlayerId != nil ? 1 : nil,
+            drawsOwnBack: twoPanes && SideBySide.tabsFloat,
+            pageShown: { page, depth in
+                if depth == 1, case .player(let id) = page { leaders.chosenPlayerId = id }
+            }
         )
     }
-
-    /// An iPad floats its tabs over the middle of the window, on the row where a
-    /// navigation bar keeps its Back button.
-    private var tabsFloat: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     /// One stack for both layouts, with the list added beside it when there's room.
     /// Swapping one stack for another as a Duo folds emptied the path now and then,
@@ -168,7 +166,7 @@ struct LeaderboardsView: View {
         HStack(spacing: 0) {
             if twoPanes {
                 listPane
-                    .frame(width: LeadersLayout.listWidth(window: leaders.width))
+                    .frame(width: SideBySide.listWidth(window: leaders.width))
             }
             NavigationStack(path: $leaders.path) {
                 Group {
@@ -182,35 +180,21 @@ struct LeaderboardsView: View {
                         backgroundGradient
                     }
                 }
-                .leadersDestinations(stackContext)
+                .stackDestinations(stackContext)
+                .warMethodDestination(stackContext)
             }
             .environment(\.warMethodOnPath, twoPanes)
             .overlay(alignment: .topLeading) {
-                if twoPanes, tabsFloat, LeadersLayout.showsBack(depth: leaders.path.count,
+                if twoPanes, SideBySide.tabsFloat, SideBySide.showsBack(depth: leaders.path.count,
                                                                 firstIsPlayer: leaders.chosenPlayerId != nil) {
-                    backButton
+                    SideBySideBackButton { if !leaders.path.isEmpty { leaders.path.removeLast() } }
+                        .padding(.leading, 12)
+                        .padding(.top, 4)
                 }
             }
         }
         // Below the floating tabs, which covered the list's heading.
-        .safeAreaPadding(.top, twoPanes && tabsFloat ? LeadersLayout.floatingTabsHeight : 0)
-    }
-
-    private var backButton: some View {
-        Button {
-            if !leaders.path.isEmpty { leaders.path.removeLast() }
-        } label: {
-            Image(systemName: "chevron.left")
-                .font(.title3.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .accessibilityLabel("Back")
-        .padding(.leading, 12)
-        .padding(.top, 4)
+        .safeAreaPadding(.top, twoPanes && SideBySide.tabsFloat ? SideBySide.floatingTabsHeight : 0)
     }
 
     /// The list beside a player, under its own heading. A navigation bar here
@@ -591,7 +575,7 @@ struct LeaderboardsView: View {
                         }
                     }
                 }
-                .listRowBackground(twoPanes ? rowBackground(highlighted: entry.id == highlighted) : nil)
+                .listRowBackground(twoPanes ? SideBySideRowBackground(highlighted: entry.id == highlighted) : nil)
                 // Reclaims the vertical half of `.insetGrouped`'s default row
                 // inset: 6 rows fit before, 8 after, with the row itself
                 // untouched at 56pt — no font, padding or line count changes.
@@ -607,7 +591,7 @@ struct LeaderboardsView: View {
             }
             if viewModel.canLoadMore {
                 showMoreRow
-                    .listRowBackground(twoPanes ? rowBackground(highlighted: false) : nil)
+                    .listRowBackground(twoPanes ? SideBySideRowBackground(highlighted: false) : nil)
             }
         }
         .listStyle(.insetGrouped)
@@ -630,18 +614,10 @@ struct LeaderboardsView: View {
     /// The row of the player beside the list. All-Time can list one player several
     /// times: the row that was tapped, or else the first of them.
     private var highlightedEntry: LeaderboardEntry.ID? {
-        let id = LeadersLayout.highlighted(chosen: leaders.chosenPlayerId, pathIsEmpty: leaders.path.isEmpty,
+        let id = SideBySide.highlighted(chosen: leaders.chosenPlayerId, pathIsEmpty: leaders.path.isEmpty,
                                            first: viewModel.entries.first?.player.player_id)
         let rows = viewModel.entries.filter { $0.player.player_id == id }
         return (rows.first { $0.id == leaders.chosenEntryId && !leaders.path.isEmpty } ?? rows.first)?.id
-    }
-
-    /// The one-page list's own card, with the open player's row tinted.
-    private func rowBackground(highlighted: Bool) -> some View {
-        ZStack {
-            Color(.secondarySystemGroupedBackground)
-            if highlighted { Color.accentColor.opacity(0.16) }
-        }
     }
 
     /// Footer row inside the inset-grouped card. A button styled to
@@ -723,16 +699,15 @@ struct LeaderboardsView: View {
     }
 }
 
-/// Pushes "How we calculate WAR" from Leaders. Codable, like every value on a saved path.
+/// Pushes "How we calculate WAR" beside a list. Codable, like every value on a saved path.
 struct WARMethodDestination: Hashable, Codable {}
 
-private extension View {
-    /// What the Leaders stack can push: the app's shared pages and the WAR one.
-    func leadersDestinations(_ context: BoxScoreContext) -> some View {
-        stackDestinations(context)
-            .navigationDestination(for: WARMethodDestination.self) { _ in
-                WARMethodView().navigationBarBackButtonHidden(context.drawsOwnBack)
-            }
+extension View {
+    /// For a stack that sets `warMethodOnPath`: the page that value opens.
+    func warMethodDestination(_ context: BoxScoreContext) -> some View {
+        navigationDestination(for: WARMethodDestination.self) { _ in
+            WARMethodView().navigationBarBackButtonHidden(context.drawsOwnBack)
+        }
     }
 }
 

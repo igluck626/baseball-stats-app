@@ -83,15 +83,23 @@ struct BoxScoreContext {
     /// a link to that team goes back to it instead of pushing a copy
     /// (`TeamLink`). nil everywhere else.
     var rootTeamId: Int? = nil
-    /// Leaders on a wide window: the list stays beside the stack, so the first
-    /// player on it needs no way back to a list that is already there.
-    var listIsBeside = false
+    /// A list beside the stack (`SideBySide`): how deep on the path the page
+    /// chosen from it is. That page needs no way back to a list already there.
+    var depthFromList: Int? = nil
     /// ...and on an iPad, whose floating tabs would cover the system's Back
-    /// button, Leaders draws its own under them.
+    /// button, the screen draws its own under them.
     var drawsOwnBack = false
-    /// Told which player is first on the path, however he got there: a tap, a
-    /// fold, or a path restored with the scene.
-    var firstPlayerShown: ((PlayerSearchResult) -> Void)? = nil
+    /// Told which page is showing and how deep it is, however it got there: a
+    /// tap, a fold, or a path restored with the scene.
+    var pageShown: ((StackPage, Int) -> Void)? = nil
+
+    fileprivate func hidesBack() -> Bool { drawsOwnBack || path.wrappedValue.count == depthFromList }
+    fileprivate func report(_ page: StackPage) { pageShown?(page, path.wrappedValue.count) }
+}
+
+/// A page a list can have opened (`BoxScoreContext.pageShown`).
+enum StackPage: Equatable {
+    case player(Int), team(Int), playoffs
 }
 
 // ⚠️ ONE STACK IS DELIBERATELY NOT COVERED: AskView. It is a
@@ -132,15 +140,12 @@ struct StackDestinations: ViewModifier {
                 // told it may push a box score by the same thing that
                 // registers where the box score goes.
                 PlayerProfileView(player: player, boxScoreContext: context)
-                    .id(player.player_id)       // replaced in place by the Leaders list
-                    .navigationBarBackButtonHidden(context.drawsOwnBack
-                                                   || (context.listIsBeside && context.path.wrappedValue.count == 1))
+                    .id(player.player_id)       // replaced in place by the list beside it
+                    .navigationBarBackButtonHidden(context.hidesBack())
                     // A player page has no title row for that Back button to sit in.
-                    .safeAreaPadding(.top, context.drawsOwnBack && context.path.wrappedValue.count > 1
-                                           ? LeadersLayout.floatingTabsHeight : 0)
-                    .onAppear {
-                        if context.path.wrappedValue.count == 1 { context.firstPlayerShown?(player) }
-                    }
+                    .safeAreaPadding(.top, context.drawsOwnBack && context.path.wrappedValue.count > (context.depthFromList ?? 0)
+                                           ? SideBySide.floatingTabsHeight : 0)
+                    .onAppear { context.report(.player(player.player_id)) }
             }
             .navigationDestination(for: Game.self) { game in
                 BoxScoreView(
@@ -158,12 +163,15 @@ struct StackDestinations: ViewModifier {
             // player's team; and the team news list a team page opens.
             .navigationDestination(for: TeamDestination.self) { team in
                 TeamPageView(bdlTeamId: team.bdlTeamId, context: context)
-                    .navigationBarBackButtonHidden(context.drawsOwnBack)
+                    .id(team.bdlTeamId)         // replaced in place by Search's results
+                    .navigationBarBackButtonHidden(context.hidesBack())
+                    .onAppear { context.report(.team(team.bdlTeamId)) }
             }
             // A year's playoff bracket, from Search or that year's standings.
             .navigationDestination(for: PostseasonBracketDestination.self) { dest in
                 PostseasonBracketView(openingYear: dest.year)
                     .navigationBarBackButtonHidden(context.drawsOwnBack)
+                    .onAppear { context.report(.playoffs) }
             }
             .navigationDestination(for: TeamNewsDestination.self) { dest in
                 TeamNewsListView(
