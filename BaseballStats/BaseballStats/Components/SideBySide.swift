@@ -25,8 +25,12 @@ enum SideBySide {
         regular && !accessibilityText && width >= minTwoPaneWidth
     }
 
-    /// The list's column: narrower where the player page would be squeezed.
-    static func listWidth(window: CGFloat) -> CGFloat { window >= 1000 ? 400 : 330 }
+    /// The list's column. Wider since 2027-01-01 (it was 330 and 400, tight beside a
+    /// roomy player page); the page beside it always keeps a phone's width.
+    static func listWidth(window: CGFloat) -> CGFloat { window >= 1000 ? 440 : min(375, window - 440) }
+
+    /// Playoff History's champions: short rows, beside a bracket that needs the room.
+    static func championsWidth(window: CGFloat) -> CGFloat { window >= 1000 ? 400 : 330 }
 
     /// The left column of a player page with the window to itself: his bio and
     /// season cards, a phone's width. The career table takes the rest.
@@ -84,8 +88,23 @@ struct SideBySideRowBackground: View {
     }
 }
 
+extension View {
+    /// An iPad's Back button for a list and the page beside it, left of the floating
+    /// tabs, where every other page has the system's; nil for none. One button for
+    /// both halves: two Backs on one screen did different things.
+    func sideBySideBack(_ action: (() -> Void)?) -> some View {
+        overlay(alignment: .topLeading) {
+            if let action {
+                SideBySideBackButton(action: action)
+                    .padding(.leading, 10)
+                    .containerCornerOffset(.leading, sizeToFit: true)   // clear of a window's own buttons
+            }
+        }
+    }
+}
+
 /// Back, for a page on the right whose system button the iPad's tabs would cover.
-struct SideBySideBackButton: View {
+private struct SideBySideBackButton: View {
     let action: () -> Void
 
     var body: some View {

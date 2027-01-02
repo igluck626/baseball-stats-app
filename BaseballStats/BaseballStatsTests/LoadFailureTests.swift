@@ -33,9 +33,10 @@ private func api() -> APIClient {
     return APIClient(session: URLSession(configuration: c))
 }
 
-private func team(_ id: String, clinch: String? = nil) throws -> TeamStanding {
+private func team(_ id: String, clinch: String? = nil, rank: Int? = nil) throws -> TeamStanding {
     let mark = clinch.map { #","clinch_indicator":"\#($0)""# } ?? ""
-    return try JSONDecoder().decode(TeamStanding.self, from: Data(#"{"team_id":"\#(id)"\#(mark)}"#.utf8))
+    let place = rank.map { #","rank":\#($0)"# } ?? ""
+    return try JSONDecoder().decode(TeamStanding.self, from: Data(#"{"team_id":"\#(id)"\#(mark)\#(place)}"#.utf8))
 }
 
 @Suite("Load failures", .serialized) @MainActor
@@ -103,6 +104,20 @@ struct LoadFailureTests {
         let tied = [try team("A", clinch: "y"), try team("B", clinch: "y"),
                     try team("C", clinch: "e"), try team("D", clinch: "y")]
         #expect(StandingsViewModel.wildcardHolders(tied, year: now, postseasonTeams: nil) == ["A", "B", "D"])
+    }
+
+    @Test func divisionTablesTintEveryPlayoffClub() throws {
+        let now = StandingsViewModel.currentYear
+        let east = [try team("A", rank: 1), try team("B", rank: 2)], west = [try team("C", rank: 1), try team("D", rank: 2)]
+        let race = [east[1], west[1]] + (try ["E", "F"].map { try team($0) })
+        // This season: each division's leader and the three wild cards.
+        #expect(StandingsViewModel.playoffTeams(["E": east, "W": west], contenders: race, year: now,
+                                                postseasonTeams: nil) == ["A", "B", "C", "D", "E"])
+        // A past one: whoever played on in this league, and nobody while that is unknown.
+        #expect(StandingsViewModel.playoffTeams(["E": east, "W": west], contenders: race, year: 2016,
+                                                postseasonTeams: ["A", "D", "Z"]) == ["A", "D"])
+        #expect(StandingsViewModel.playoffTeams(["E": east, "W": west], contenders: race, year: 2016,
+                                                postseasonTeams: nil).isEmpty)
     }
 
     @Test func standingsAskWhoPlayedInAPastPostseason() async {

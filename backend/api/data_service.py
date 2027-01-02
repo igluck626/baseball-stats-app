@@ -1835,6 +1835,7 @@ def get_award_voting(award_id: str, year: int, league: str) -> Optional[dict]:
         main = _main_clubs(db, [pid for pid, (_, _, last) in clubs.items()
                                 if (last or display_season()) < display_season()])
         for r in rows:
+            stats = _season_stats_for_voting(db, r.player_id, year, award_id)
             player_row = crud.get_player(db, r.player_id) or crud.get_pitcher(db, r.player_id)
             if player_row is None:
                 continue
@@ -1846,7 +1847,7 @@ def get_award_voting(award_id: str, year: int, league: str) -> Optional[dict]:
                 "points_won":   r.points_won,
                 "points_max":   r.points_max,
                 "votes_first":  r.votes_first,
-                "season_stats": _season_stats_for_voting(db, r.player_id, year, award_id),
+                "season_stats": stats,
                 "player": {
                     "player_id":       player_row.player_id,
                     "name":            player_row.name,
@@ -1857,7 +1858,10 @@ def get_award_voting(award_id: str, year: int, league: str) -> Optional[dict]:
                     "current_team":    team_display,
                     "team_code":       team_code,
                     "latest_season":   latest_season,
-                    "is_pitcher":      award_id == "CY Young",
+                    # Which side his page opens on: a pitcher is on the MVP
+                    # and rookie ballots too, with only a pitching line.
+                    "is_pitcher":      award_id == "CY Young" or (
+                        stats["pitching"] is not None and stats["batting"] is None),
                     **_bio_dict(player_row, db),
                 },
             })

@@ -407,7 +407,8 @@ private struct ScrollEdgeButton: View {
     var body: some View {
         let trailing = edge == .trailing
         Button(action: action) {
-            Image(systemName: trailing ? "chevron.right" : "chevron.left")
+            // Doubled: a single one looked just like the Back button above it.
+            Image(systemName: trailing ? "chevron.right.2" : "chevron.left.2")
                 .font(.body.weight(.bold))
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())

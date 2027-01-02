@@ -87,13 +87,17 @@ struct BoxScoreContext {
     /// chosen from it is. That page needs no way back to a list already there.
     var depthFromList: Int? = nil
     /// ...and on an iPad, whose floating tabs would cover the system's Back
-    /// button, the screen draws its own under them.
+    /// button, the screen draws its own beside them.
     var drawsOwnBack = false
+    /// ...and elsewhere (an unfolded Duo) the page carries the list's way out, in
+    /// the bar where every other screen has its Back button.
+    var leavesList: (() -> Void)? = nil
     /// Told which page is showing and how deep it is, however it got there: a
     /// tap, a fold, or a path restored with the scene.
     var pageShown: ((StackPage, Int) -> Void)? = nil
 
     fileprivate func hidesBack() -> Bool { drawsOwnBack || path.wrappedValue.count == depthFromList }
+    fileprivate var leavesHere: (() -> Void)? { path.wrappedValue.count == depthFromList ? leavesList : nil }
     fileprivate func report(_ page: StackPage) { pageShown?(page, path.wrappedValue.count) }
 }
 
@@ -142,9 +146,7 @@ struct StackDestinations: ViewModifier {
                 PlayerProfileView(player: player, boxScoreContext: context)
                     .id(player.player_id)       // replaced in place by the list beside it
                     .navigationBarBackButtonHidden(context.hidesBack())
-                    // A player page has no title row for that Back button to sit in.
-                    .safeAreaPadding(.top, context.drawsOwnBack && context.path.wrappedValue.count > (context.depthFromList ?? 0)
-                                           ? SideBySide.floatingTabsHeight : 0)
+                    .leavesListButton(context.leavesHere)
                     .onAppear { context.report(.player(player.player_id)) }
             }
             .navigationDestination(for: Game.self) { game in
@@ -165,6 +167,7 @@ struct StackDestinations: ViewModifier {
                 TeamPageView(bdlTeamId: team.bdlTeamId, context: context)
                     .id(team.bdlTeamId)         // replaced in place by Search's results
                     .navigationBarBackButtonHidden(context.hidesBack())
+                    .leavesListButton(context.leavesHere)
                     .onAppear { context.report(.team(team.bdlTeamId)) }
             }
             // A year's playoff bracket, from Search or that year's standings.
@@ -185,6 +188,19 @@ struct StackDestinations: ViewModifier {
 }
 
 extension View {
+    /// A Back button in the bar that leaves the list beside this page; nil for none.
+    func leavesListButton(_ leave: (() -> Void)?) -> some View {
+        toolbar {
+            if let leave {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: leave) { Image(systemName: "chevron.left") }
+                        .tint(.primary)
+                        .accessibilityLabel("Back")
+                }
+            }
+        }
+    }
+
     /// Apply at every `NavigationStack` root. See `StackDestinations`.
     /// Apply at every `NavigationStack` root. See `StackDestinations`.
     func stackDestinations(_ context: BoxScoreContext) -> some View {

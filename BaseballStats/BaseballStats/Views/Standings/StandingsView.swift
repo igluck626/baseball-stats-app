@@ -392,6 +392,10 @@ struct StandingsView: View {
             adjustedGB: viewModel.adjustedGB,
             recentForm: viewModel.recentForm,
             wildcardContenders: isAL ? viewModel.alWildcard : viewModel.nlWildcard,
+            playoffTeams: StandingsViewModel.playoffTeams(
+                isAL ? viewModel.alStandings : viewModel.nlStandings,
+                contenders: isAL ? viewModel.alWildcard : viewModel.nlWildcard,
+                year: viewModel.selectedYear, postseasonTeams: viewModel.postseasonTeams),
             favoriteCode: viewModel.favoriteLahmanCode,
             favoriteDivision: favoriteDivision(inLeague: league),
             paired: twoLeagues
@@ -1037,6 +1041,8 @@ private struct LeagueTable: View {
     /// This league's non-division-leaders sorted best→worst — the
     /// ranking the WCGB reformatter anchors on.
     let wildcardContenders: [TeamStanding]
+    /// The clubs that made, or are in line for, the postseason; their rows are tinted.
+    var playoffTeams: Set<String> = []
     /// Lahman code of the user's favorite team — flags its row with a
     /// star. nil when no favorite is set.
     var favoriteCode: String? = nil
@@ -1076,6 +1082,9 @@ private struct LeagueTable: View {
         team.team_id != nil && team.team_id == favoriteCode
     }
 
+    private func inPlayoffs(_ team: TeamStanding) -> Bool { team.team_id.map(playoffTeams.contains) == true }
+    private func rowBackground(_ team: TeamStanding) -> Color { inPlayoffs(team) ? .green.opacity(0.12) : .clear }
+
     /// The bucket of a season before divisions: every team in one table, titled
     /// with the league's name.
     static let wholeLeague = ""
@@ -1114,7 +1123,8 @@ private struct LeagueTable: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 LargeTextStatTable(rows: group.teams.enumerated().map { i, team in
-                    largeStandingsRow(i, statsRow(team, leader: group.teams.first), isFavorite: isFavorite(team), highlight: nil)
+                    largeStandingsRow(i, statsRow(team, leader: group.teams.first), isFavorite: isFavorite(team),
+                                      highlight: inPlayoffs(team) ? .green : nil)
                 })
             }
         }
@@ -1175,8 +1185,10 @@ private struct LeagueTable: View {
                         team: team,
                         isLeader: team.rank == 1,
                         isFavorite: isFavorite(team),
-                        spokenStats: statsRow(team, leader: group.teams.first).spoken
+                        spokenStats: statsRow(team, leader: group.teams.first).spoken,
+                        playoffNote: inPlayoffs(team) ? (isHistorical ? "made the playoffs" : "in a playoff spot") : nil
                     )
+                    .background(rowBackground(team))
                     if tIdx != group.teams.indices.last {
                         Divider().opacity(0.25)
                     }
@@ -1200,6 +1212,7 @@ private struct LeagueTable: View {
                 Divider().opacity(0.4)
                 ForEach(Array(group.teams.enumerated()), id: \.offset) { tIdx, team in
                     statsRow(team, leader: group.teams.first)
+                        .background(rowBackground(team))
                     if tIdx != group.teams.indices.last {
                         Divider().opacity(0.25)
                     }
@@ -1285,6 +1298,8 @@ private struct FrozenIdentityCell: View {
     /// The row's numbers, for VoiceOver.
     let spokenStats: String
     var holdsWildCard: Bool = false
+    /// What the row's tint says, in a division table: nil for a club it leaves plain.
+    var playoffNote: String? = nil
 
     var body: some View {
         teamLink {
@@ -1300,6 +1315,8 @@ private struct FrozenIdentityCell: View {
             parts.append(mark == .eliminated || mark == .bestRecord ? mark.meaning : "clinched \(mark.meaning)")
         } else if holdsWildCard {
             parts.append("in a wild card spot")
+        } else if let playoffNote {
+            parts.append(playoffNote)
         }
         if isLeader, let magic = team.shownMagicNumber { parts.append("magic number \(magic)") }
         return parts.joined(separator: ", ")

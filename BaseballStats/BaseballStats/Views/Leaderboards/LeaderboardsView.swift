@@ -185,17 +185,12 @@ struct LeaderboardsView: View {
             }
             .environment(\.warMethodOnPath, twoPanes)
             .environment(\.listIsBeside, twoPanes)
-            .overlay(alignment: .topLeading) {
-                if twoPanes, SideBySide.tabsFloat, SideBySide.showsBack(depth: leaders.path.count,
-                                                                firstIsPlayer: leaders.chosenPlayerId != nil) {
-                    SideBySideBackButton { if !leaders.path.isEmpty { leaders.path.removeLast() } }
-                        .padding(.leading, 12)
-                        .padding(.top, 4)
-                }
-            }
         }
         // Below the floating tabs, which covered the list's heading.
         .safeAreaPadding(.top, twoPanes && SideBySide.tabsFloat ? SideBySide.floatingTabsHeight : 0)
+        .sideBySideBack(twoPanes && SideBySide.tabsFloat
+                        && SideBySide.showsBack(depth: leaders.path.count, firstIsPlayer: leaders.chosenPlayerId != nil)
+                        ? { if !leaders.path.isEmpty { leaders.path.removeLast() } } : nil)
     }
 
     /// The list beside a player, under its own heading. A navigation bar here

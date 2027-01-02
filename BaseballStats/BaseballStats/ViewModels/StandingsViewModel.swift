@@ -249,6 +249,17 @@ final class StandingsViewModel: ObservableObject {
         return Set(clinched.count == 3 ? clinched : Array(ids.prefix(3)))
     }
 
+    /// The clubs in one league's divisions that made (or are in line for) the
+    /// postseason: a past season asks who played on, the current one takes each
+    /// division's leader and the wild-card holders.
+    static func playoffTeams(_ divisions: [String: [TeamStanding]], contenders: [TeamStanding],
+                             year: Int, postseasonTeams: Set<String>?) -> Set<String> {
+        let all = divisions.values.flatMap { $0 }
+        guard year == currentYear else { return postseasonTeams?.intersection(all.compactMap(\.team_id)) ?? [] }
+        return Set(all.filter { $0.rank == 1 }.compactMap(\.team_id))
+            .union(wildcardHolders(contenders, year: year, postseasonTeams: nil))
+    }
+
     /// Fold today's already-final games into a per-team W/L delta keyed
     /// by BDL team id. Mirrors the Scores tab's ±1 UTC day envelope +
     /// ET-date filter so evening games (which land on "UTC tomorrow")

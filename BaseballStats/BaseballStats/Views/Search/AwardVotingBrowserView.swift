@@ -177,7 +177,6 @@ struct AwardVotingListPane: View {
     /// The player on the right, or nil for the ballot's winner.
     let chosen: Int?
     let onPick: (PlayerSearchResult) -> Void
-    let back: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -185,7 +184,6 @@ struct AwardVotingListPane: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .overlay(alignment: .leading) { SideBySideBackButton(action: back) }
                 .overlay(alignment: .trailing) {
                     if case .loaded = vm.availabilityState {
                         Menu { AwardVotingYearPicker(vm: vm) } label: { MenuPillLabel(text: String(vm.selectedYear)) }

@@ -108,6 +108,7 @@ struct SearchView: View {
             liveStore: liveStore,
             depthFromList: depthFromList,
             drawsOwnBack: tabsCoverTop,
+            leavesList: listIsBeside ? barLeavesList : nil,
             pageShown: { page, depth in
                 if page == .playoffs { stack.section = .playoffs }
                 else if depth == stack.listDepth { stack.chosen = page }
@@ -139,16 +140,11 @@ struct SearchView: View {
             }
             .environment(\.warMethodOnPath, listIsBeside)
             .environment(\.listIsBeside, listIsBeside)
-            .overlay(alignment: .topLeading) {
-                if tabsCoverTop, showsBack {
-                    SideBySideBackButton { if !stack.path.isEmpty { stack.path.removeLast() } }
-                        .padding(.leading, 12)
-                        .padding(.top, 4)
-                }
-            }
         }
         // Below the floating tabs, which would cover the list's heading.
         .safeAreaPadding(.top, tabsCoverTop ? SideBySide.floatingTabsHeight : 0)
+        // One step at a time, then out of the list.
+        .sideBySideBack(tabsCoverTop ? (showsBack ? { if !stack.path.isEmpty { stack.path.removeLast() } } : leaveList) : nil)
     }
 
     private var landingPage: some View {
@@ -181,6 +177,7 @@ struct SearchView: View {
             }
         }
         .navigationBarBackButtonHidden(twoPanes)
+        .leavesListButton(twoPanes ? barLeavesList : nil)
         .onAppear { stack.section = .awards }
     }
 
@@ -192,8 +189,6 @@ struct SearchView: View {
             if stack.section == .awards {
                 AwardVotingListPane(vm: awards, chosen: openPlayer) { player in
                     show(.player(player.player_id), player)
-                } back: {
-                    stack.path = NavigationPath()
                 }
             } else {
                 VStack(spacing: 0) {
@@ -201,9 +196,6 @@ struct SearchView: View {
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .overlay(alignment: .leading) {
-                            SideBySideBackButton { withoutAnimation { stack.path = NavigationPath() } }
-                        }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                     searchField
@@ -270,6 +262,17 @@ struct SearchView: View {
         }
         if twoPanes { withoutAnimation(change) } else { change() }
     }
+
+    /// The page's bar has the way out, where every other page has Back. Not on an
+    /// iPad, whose bar starts halfway across: `panes` draws one at the left.
+    private var barLeavesList: (() -> Void)? {
+        if SideBySide.tabsFloat { return nil }
+        return { leaveList() }
+    }
+
+    /// Back to Search's front page. No slide: the list goes at once, and a page
+    /// sliding beside it stuck on the right for a moment.
+    private func leaveList() { withoutAnimation { stack.path = NavigationPath() } }
 
     private func withoutAnimation(_ change: () -> Void) {
         var swap = Transaction()

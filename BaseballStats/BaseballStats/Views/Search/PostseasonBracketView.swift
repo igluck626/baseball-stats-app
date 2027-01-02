@@ -206,7 +206,7 @@ struct PostseasonBracketView: View {
     private var content: some View {
         if twoPanes {
             HStack(spacing: 0) {
-                championsArea.frame(width: SideBySide.listWidth(window: width))
+                championsArea.frame(width: SideBySide.championsWidth(window: width))
                 bracketModeContent.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
